@@ -34,8 +34,24 @@ enum class ZavazekMariase(
     HRA_A_DVE_SEDMY("Hra a dvě sedmy", hlasiSto = false, hlasiSedmu = true, hlasiDveSedmy = true, jeBezTrumfu = false, vahaDrazby = 7),
     STO_A_DVE_SEDMY("Sto a dvě sedmy", hlasiSto = true, hlasiSedmu = true, hlasiDveSedmy = true, jeBezTrumfu = false, vahaDrazby = 8);
 
+    fun vahaProPravidla(varianta: VariantaPravidel): Int {
+        return if (varianta == VariantaPravidel.SVAZOVA) {
+            MariasSvazovaPravidla.vahaDrazbySvazova(this)
+        } else {
+            vahaDrazby
+        }
+    }
+
     companion object {
         val poradiDrazby: List<ZavazekMariase> = entries.sortedBy { it.vahaDrazby }
+
+        fun poradiDrazbyDlePravidel(varianta: VariantaPravidel): List<ZavazekMariase> {
+            return if (varianta == VariantaPravidel.SVAZOVA) {
+                MariasSvazovaPravidla.poradiDrazbySvazove
+            } else {
+                poradiDrazby
+            }
+        }
 
         fun dleNazvu(text: String): ZavazekMariase? {
             val cisty = text.trim()
@@ -132,7 +148,13 @@ data class StavMarias(
     val otocenyTrumf: Karta? = null,
     val odehraneKarty: List<Karta> = emptyList(),
     val chybejiciBarvyMaska: List<Int> = List(pocetHracu) { 0 },
-    val nahlaseneHlaskyMaska: List<Int> = List(pocetHracu) { 0 }
+    val nahlaseneHlaskyMaska: List<Int> = List(pocetHracu) { 0 },
+    val pomocnaBarva: BarvaKarty? = null,
+    val prvniHlaskaForhonta: Int = 0,
+    val kdoDalPrvniFlekHry: Int = -1,
+    val rukaForhontaPredTalonem: List<Karta> = emptyList(),
+    val rukaForhontaPoTalonu: List<Karta> = emptyList(),
+    val ruceObranyNaZacatku: List<List<Karta>> = emptyList()
 ) {
     val jeBetlNeboDurch: Boolean
         get() = zavazek.jeBezTrumfu
@@ -183,6 +205,15 @@ data class StavMarias(
         pole.add("ok" to kartyNaRetezec(odehraneKarty))
         pole.add("cbm" to chybejiciBarvyMaska.take(pocetHracu).joinToString(","))
         pole.add("nhm" to nahlaseneHlaskyMaska.take(pocetHracu).joinToString(","))
+        pole.add("pob" to (pomocnaBarva?.name ?: ""))
+        pole.add("phf" to prvniHlaskaForhonta.toString())
+        pole.add("kpf" to kdoDalPrvniFlekHry.toString())
+        pole.add("rf12" to kartyNaRetezec(rukaForhontaPredTalonem))
+        pole.add("rf10" to kartyNaRetezec(rukaForhontaPoTalonu))
+        if (ruceObranyNaZacatku.size >= 2) {
+            pole.add("roz0" to kartyNaRetezec(ruceObranyNaZacatku[0]))
+            pole.add("roz1" to kartyNaRetezec(ruceObranyNaZacatku[1]))
+        }
         return serializujMapuPoli(pole)
     }
 
@@ -221,6 +252,10 @@ data class StavMarias(
                 val casti = nhmText.split(",")
                 List(pocet) { idx -> casti.getOrNull(idx)?.toIntOrNull() ?: 0 }
             }
+            val roz0 = retezecNaKarty(r.text("roz0"))
+            val roz1 = retezecNaKarty(r.text("roz1"))
+            val ruceObrZac = if (roz0.isNotEmpty() || roz1.isNotEmpty()) listOf(roz0, roz1) else emptyList()
+
             return StavMarias(
                 jmenaHracu = jmena,
                 ruceHracu = ruce,
@@ -263,7 +298,13 @@ data class StavMarias(
                 otocenyTrumf = Karta.zKodu(r.text("otr")),
                 odehraneKarty = retezecNaKarty(r.text("ok")),
                 chybejiciBarvyMaska = nacteneChybejici,
-                nahlaseneHlaskyMaska = nacteneHlaskyMaska
+                nahlaseneHlaskyMaska = nacteneHlaskyMaska,
+                pomocnaBarva = BarvaKarty.dleNazvu(r.text("pob")),
+                prvniHlaskaForhonta = r.cislo("phf", 0),
+                kdoDalPrvniFlekHry = r.cislo("kpf", -1),
+                rukaForhontaPredTalonem = retezecNaKarty(r.text("rf12")),
+                rukaForhontaPoTalonu = retezecNaKarty(r.text("rf10")),
+                ruceObranyNaZacatku = ruceObrZac
             )
         }
     }
@@ -415,6 +456,7 @@ object MariasEngine {
                 volenoZTalonu = false,
                 zavazek = planovanyZavazek,
                 zbytekProForhonta = emptyList(),
+                rukaForhontaPredTalonem = serazena,
                 posledniHlaska = "$jmeno volí ${planovanyZavazek.nazev} a odkládá 2 karty do talonu.",
                 cisloTahu = stav.cisloTahu + 1
             )
@@ -432,6 +474,7 @@ object MariasEngine {
                 volenoZTalonu = true,
                 zavazek = ZavazekMariase.HRA,
                 zbytekProForhonta = emptyList(),
+                rukaForhontaPredTalonem = serazena,
                 posledniHlaska = "$jmeno volí z talonu (${otocena.celyNazev()} -> trumf ${trumfBarva.ceskyNazev}) a odkládá 2 karty.",
                 cisloTahu = stav.cisloTahu + 1
             )
@@ -454,7 +497,8 @@ object MariasEngine {
             trumf = barva,
             volenoZTalonu = false,
             zavazek = vychoziZavazek,
-            zbytekProForhonta = emptyList()
+            zbytekProForhonta = emptyList(),
+            rukaForhontaPredTalonem = serazena
         )
         val platneZavazky = zjistiPovoleneZavazkyTalonu(predbeznyStav)
         val upravenyZavazek = if (vychoziZavazek in platneZavazky) {
@@ -470,17 +514,21 @@ object MariasEngine {
     }
 
     fun zjistiPovoleneZavazkyTalonu(stav: StavMarias): List<ZavazekMariase> {
+        val vp = stav.variantaPravidel
         val minVaha = if (stav.rezimMariase == RezimMariase.LICITOVANY) {
-            stav.nejvyssiNabidka?.vahaDrazby ?: 1
+            stav.nejvyssiNabidka?.vahaProPravidla(vp) ?: 1
         } else {
             1
         }
 
         if (stav.zavazek.jeBezTrumfu) {
             return listOf(ZavazekMariase.BETL, ZavazekMariase.DURCH)
-                .filter { it.vahaDrazby >= minVaha }
+                .filter { it.vahaProPravidla(vp) >= minVaha }
                 .ifEmpty { listOf(stav.zavazek) }
         }
+
+        // Čl. IV odst. 1 Obecných pravidel ČSM: Dvě sedmy a Dvě sedmy a Sto jen u Licitovaného mariáše
+        val povolitDveSedmy = vp == VariantaPravidel.HOSPODSKA || stav.rezimMariase == RezimMariase.LICITOVANY
 
         if (stav.volenoZTalonu) {
             val zTalonuMoznosti = listOf(
@@ -492,7 +540,8 @@ object MariasEngine {
                 ZavazekMariase.STO_A_DVE_SEDMY
             )
             return zTalonuMoznosti.filter { zav ->
-                if (stav.variantaPravidel == VariantaPravidel.SVAZOVA) {
+                if (!povolitDveSedmy && zav.hlasiDveSedmy) return@filter false
+                if (vp == VariantaPravidel.SVAZOVA) {
                     when {
                         zav.hlasiDveSedmy -> maPraveDveSedmy(stav)
                         zav.hlasiSedmu -> maPravouSedmu(stav)
@@ -504,20 +553,25 @@ object MariasEngine {
             }
         }
 
-        val poradiTalonu = listOf(
-            ZavazekMariase.HRA,
-            ZavazekMariase.HRA_A_SEDMA,
-            ZavazekMariase.STO,
-            ZavazekMariase.STO_A_SEDMA,
-            ZavazekMariase.HRA_A_DVE_SEDMY,
-            ZavazekMariase.STO_A_DVE_SEDMY,
-            ZavazekMariase.BETL,
-            ZavazekMariase.DURCH
-        )
+        val poradiTalonu = if (vp == VariantaPravidel.SVAZOVA) {
+            MariasSvazovaPravidla.poradiDrazbySvazove
+        } else {
+            listOf(
+                ZavazekMariase.HRA,
+                ZavazekMariase.HRA_A_SEDMA,
+                ZavazekMariase.STO,
+                ZavazekMariase.STO_A_SEDMA,
+                ZavazekMariase.HRA_A_DVE_SEDMY,
+                ZavazekMariase.STO_A_DVE_SEDMY,
+                ZavazekMariase.BETL,
+                ZavazekMariase.DURCH
+            )
+        }
 
         val vysledek = poradiTalonu.filter { zav ->
-            if (zav.vahaDrazby < minVaha) return@filter false
-            if (stav.variantaPravidel == VariantaPravidel.SVAZOVA) {
+            if (!povolitDveSedmy && zav.hlasiDveSedmy) return@filter false
+            if (zav.vahaProPravidla(vp) < minVaha) return@filter false
+            if (vp == VariantaPravidel.SVAZOVA) {
                 when {
                     zav.hlasiDveSedmy -> maPraveDveSedmy(stav)
                     zav.hlasiSedmu -> maPravouSedmu(stav)
@@ -579,20 +633,35 @@ object MariasEngine {
         val fh = stav.indexForhonta
         val novyTrumf = if (platnyZavazek.jeBezTrumfu) null else stav.trumf
         val bezTrumfu = platnyZavazek.jeBezTrumfu
+        val ruka12Pred = stav.rukaForhontaPredTalonem.ifEmpty { stav.ruceHracu[fh] }
 
         val zbylaRukaForhonta = stav.ruceHracu[fh].toMutableList()
         for (k in odkladaneKarty) {
             zbylaRukaForhonta.remove(k)
         }
 
+        val serazenaRuka10 = Karta.seradRuku(zbylaRukaForhonta, trumf = novyTrumf, betlNeboDurch = bezTrumfu)
         val noveRuce = stav.ruceHracu.mapIndexed { idx, r ->
-            val zdroj = if (idx == fh) zbylaRukaForhonta else r
-            Karta.seradRuku(zdroj, trumf = novyTrumf, betlNeboDurch = bezTrumfu)
+            if (idx == fh) serazenaRuka10 else Karta.seradRuku(r, trumf = novyTrumf, betlNeboDurch = bezTrumfu)
+        }
+
+        val pomocna = if (platnyZavazek.hlasiDveSedmy && novyTrumf != null) {
+            MariasSvazovaPravidla.urciPomocnouBarvuProDveSedmy(serazenaRuka10, novyTrumf)
+        } else {
+            null
         }
 
         val prvniObrance = (fh + 1) % 3
+        val druhyObrance = (fh + 2) % 3
+        val pocatecniRuceObrany = listOf(noveRuce[prvniObrance], noveRuce[druhyObrance])
+
         val jmenoFh = stav.jmenaHracu.getOrElse(fh) { "Forhont" }
-        val popisTrumfu = if (bezTrumfu) "bez trumfů" else (novyTrumf?.ceskyNazev ?: "")
+        val popisTrumfu = when {
+            bezTrumfu -> "bez trumfů"
+            pomocna != null && stav.variantaPravidel == VariantaPravidel.SVAZOVA ->
+                "${novyTrumf?.ceskyNazev ?: ""}, pom. ${pomocna.ceskyNazev}"
+            else -> novyTrumf?.ceskyNazev ?: ""
+        }
 
         return stav.copy(
             ruceHracu = noveRuce,
@@ -607,6 +676,11 @@ object MariasEngine {
             flekovalHruObrance = false,
             flekovalSedmuObrance = false,
             pocetOdpovediFlekuVKole = 0,
+            pomocnaBarva = pomocna,
+            kdoDalPrvniFlekHry = -1,
+            rukaForhontaPredTalonem = ruka12Pred,
+            rukaForhontaPoTalonu = serazenaRuka10,
+            ruceObranyNaZacatku = pocatecniRuceObrany,
             posledniHlaska = "$jmenoFh odložil talon a hlásí ${platnyZavazek.nazev} ($popisTrumfu)! Vyjadřuje se ${stav.jmenaHracu[prvniObrance]}.",
             cisloTahu = stav.cisloTahu + 1
         )
@@ -615,6 +689,10 @@ object MariasEngine {
     fun muzeHracFlekHry(stav: StavMarias, indexHrace: Int): Boolean {
         if (stav.faze != FazeMariase.FLEKOVANI || stav.naTahu != indexHrace) return false
         if (stav.nasobekFlekHra >= 32) return false
+        // V ČSM u čistých Dvou sedem bez Sta se flekuje přímo závazek Dvě sedmy (nikoli samostatná Hra)
+        if (stav.variantaPravidel == VariantaPravidel.SVAZOVA && stav.zavazek == ZavazekMariase.HRA_A_DVE_SEDMY) {
+            return false
+        }
         return if (indexHrace == stav.indexForhonta) {
             stav.flekovalHruObrance && (stav.nasobekFlekHra == 2 || stav.nasobekFlekHra == 8)
         } else {
@@ -652,15 +730,21 @@ object MariasEngine {
         val opravduSedma = flekSedma && muzeHracFlekSedmy(stav, indexHrace)
         val novyNasobekHra = if (opravduHra) (stav.nasobekFlekHra * 2).coerceAtMost(32) else stav.nasobekFlekHra
         val novyNasobekSedma = if (opravduSedma) (stav.nasobekFlekSedma * 2).coerceAtMost(32) else stav.nasobekFlekSedma
+        val novyPrvniFlekHry = if (opravduHra && stav.nasobekFlekHra == 1 && stav.kdoDalPrvniFlekHry < 0) {
+            indexHrace
+        } else {
+            stav.kdoDalPrvniFlekHry
+        }
         val jmeno = stav.jmenaHracu.getOrElse(indexHrace) { "Hráč" }
 
+        val nazevDruhe = if (stav.zavazek.hlasiDveSedmy) "dvě sedmy" else "sedmu"
         val popisAkce = when {
             opravduHra && opravduSedma ->
-                "hlásí ${nazevStupneFleku(novyNasobekHra)} na hru i ${nazevStupneFleku(novyNasobekSedma)} na sedmu"
+                "hlásí ${nazevStupneFleku(novyNasobekHra)} na hru i ${nazevStupneFleku(novyNasobekSedma)} na $nazevDruhe"
             opravduHra ->
                 "hlásí ${nazevStupneFleku(novyNasobekHra)} na hru (${novyNasobekHra}×)"
             opravduSedma ->
-                "hlásí ${nazevStupneFleku(novyNasobekSedma)} na sedmu (${novyNasobekSedma}×)"
+                "hlásí ${nazevStupneFleku(novyNasobekSedma)} na $nazevDruhe (${novyNasobekSedma}×)"
             else ->
                 "říká Dobrý"
         }
@@ -674,6 +758,7 @@ object MariasEngine {
                     flekovalHruObrance = false,
                     flekovalSedmuObrance = false,
                     pocetOdpovediFlekuVKole = 0,
+                    kdoDalPrvniFlekHry = novyPrvniFlekHry,
                     posledniHlaska = "$jmeno $popisAkce — začíná sehrávka, vynáší ${stav.jmenaHracu[vynasi]}!",
                     cisloTahu = stav.cisloTahu + 1
                 )
@@ -686,7 +771,8 @@ object MariasEngine {
                 flekovalHruObrance = false,
                 flekovalSedmuObrance = false,
                 naTahu = prvniObrance,
-                pocetOdpovediFlekuVKole = 0
+                pocetOdpovediFlekuVKole = 0,
+                kdoDalPrvniFlekHry = novyPrvniFlekHry
             )
             val muzeObranaZvednout = muzeHracFlekHry(docasny, prvniObrance) || muzeHracFlekSedmy(docasny, prvniObrance)
             return if (muzeObranaZvednout) {
@@ -717,7 +803,8 @@ object MariasEngine {
                 flekovalHruObrance = zvedlaHruObrana,
                 flekovalSedmuObrance = zvedlaSedmuObrana,
                 naTahu = druhyObrance,
-                pocetOdpovediFlekuVKole = 1
+                pocetOdpovediFlekuVKole = 1,
+                kdoDalPrvniFlekHry = novyPrvniFlekHry
             )
             val muzeDruhyCokoliv = muzeHracFlekHry(docasnyProDruheho, druhyObrance) ||
                 muzeHracFlekSedmy(docasnyProDruheho, druhyObrance)
@@ -735,7 +822,8 @@ object MariasEngine {
             flekovalHruObrance = zvedlaHruObrana,
             flekovalSedmuObrance = zvedlaSedmuObrana,
             naTahu = stav.indexForhonta,
-            pocetOdpovediFlekuVKole = 0
+            pocetOdpovediFlekuVKole = 0,
+            kdoDalPrvniFlekHry = novyPrvniFlekHry
         )
         val muzeForhontZvednout = muzeHracFlekHry(docasnyProForhonta, stav.indexForhonta) ||
             muzeHracFlekSedmy(docasnyProForhonta, stav.indexForhonta)
@@ -765,41 +853,48 @@ object MariasEngine {
         if (stav.faze != FazeMariase.SEHRAVKA || stav.naTahu != indexHrace) return emptySet()
         val ruka = stav.ruceHracu.getOrNull(indexHrace) ?: return emptySet()
         if (ruka.isEmpty()) return emptySet()
-        if (stav.aktualniStych.isEmpty()) return ruka.toSet()
 
-        val barvaVynosu = stav.aktualniStych.first().karta.barva
-        val bezTrumfu = stav.jeBetlNeboDurch
-        val trumf = if (bezTrumfu) null else stav.trumf
+        val zakladniPovolene: Set<Karta> = if (stav.aktualniStych.isEmpty()) {
+            ruka.toSet()
+        } else {
+            val barvaVynosu = stav.aktualniStych.first().karta.barva
+            val bezTrumfu = stav.jeBetlNeboDurch
+            val trumf = if (bezTrumfu) null else stav.trumf
 
-        val vBarveVynosu = ruka.filter { it.barva == barvaVynosu }
-        if (vBarveVynosu.isNotEmpty()) {
-            val uzPadlCiziTrumf = trumf != null &&
-                barvaVynosu != trumf &&
-                stav.aktualniStych.any { it.karta.barva == trumf }
-            if (uzPadlCiziTrumf) {
-                return vBarveVynosu.toSet()
-            }
-            val nejvyssiSilaVBarve = stav.aktualniStych
-                .filter { it.karta.barva == barvaVynosu }
-                .maxOf { it.karta.silaProMarias(bezTrumfu) }
-            val vyssi = vBarveVynosu.filter { it.silaProMarias(bezTrumfu) > nejvyssiSilaVBarve }
-            return (if (vyssi.isNotEmpty()) vyssi else vBarveVynosu).toSet()
-        }
-
-        if (trumf != null) {
-            val trumfyVRuce = ruka.filter { it.barva == trumf }
-            if (trumfyVRuce.isNotEmpty()) {
-                val trumfyVeStychu = stav.aktualniStych.filter { it.karta.barva == trumf }
-                if (trumfyVeStychu.isNotEmpty()) {
-                    val nejvyssiTrumf = trumfyVeStychu.maxOf { it.karta.silaProMarias(false) }
-                    val vyssiTrumfy = trumfyVRuce.filter { it.silaProMarias(false) > nejvyssiTrumf }
-                    return (if (vyssiTrumfy.isNotEmpty()) vyssiTrumfy else trumfyVRuce).toSet()
+            val vBarveVynosu = ruka.filter { it.barva == barvaVynosu }
+            if (vBarveVynosu.isNotEmpty()) {
+                val uzPadlCiziTrumf = trumf != null &&
+                    barvaVynosu != trumf &&
+                    stav.aktualniStych.any { it.karta.barva == trumf }
+                if (uzPadlCiziTrumf) {
+                    vBarveVynosu.toSet()
+                } else {
+                    val nejvyssiSilaVBarve = stav.aktualniStych
+                        .filter { it.karta.barva == barvaVynosu }
+                        .maxOf { it.karta.silaProMarias(bezTrumfu) }
+                    val vyssi = vBarveVynosu.filter { it.silaProMarias(bezTrumfu) > nejvyssiSilaVBarve }
+                    (if (vyssi.isNotEmpty()) vyssi else vBarveVynosu).toSet()
                 }
-                return trumfyVRuce.toSet()
+            } else if (trumf != null) {
+                val trumfyVRuce = ruka.filter { it.barva == trumf }
+                if (trumfyVRuce.isNotEmpty()) {
+                    val trumfyVeStychu = stav.aktualniStych.filter { it.karta.barva == trumf }
+                    if (trumfyVeStychu.isNotEmpty()) {
+                        val nejvyssiTrumf = trumfyVeStychu.maxOf { it.karta.silaProMarias(false) }
+                        val vyssiTrumfy = trumfyVRuce.filter { it.silaProMarias(false) > nejvyssiTrumf }
+                        (if (vyssiTrumfy.isNotEmpty()) vyssiTrumfy else trumfyVRuce).toSet()
+                    } else {
+                        trumfyVRuce.toSet()
+                    }
+                } else {
+                    ruka.toSet()
+                }
+            } else {
+                ruka.toSet()
             }
         }
 
-        return ruka.toSet()
+        return MariasSvazovaPravidla.omezPovoleneKartyProHlaseneSedmy(stav, indexHrace, zakladniPovolene)
     }
 
     internal fun urciVitezeStychu(
@@ -880,6 +975,7 @@ object MariasEngine {
 
         var noveHlaskyForhont = stav.hlaskyForhont
         var noveHlaskyObrana = stav.hlaskyObrana
+        var novaPrvniHlaskaForhonta = stav.prvniHlaskaForhonta
         var hlaskaPrirustekText = ""
 
         if (!stav.jeBetlNeboDurch && (karta.hodnota == HodnotaKarty.SVRSEK || karta.hodnota == HodnotaKarty.KRAL)) {
@@ -888,6 +984,9 @@ object MariasEngine {
                 val hodnotaHlasky = if (karta.barva == stav.trumf) 40 else 20
                 if (indexHrace == stav.indexForhonta) {
                     noveHlaskyForhont += hodnotaHlasky
+                    if (novaPrvniHlaskaForhonta == 0) {
+                        novaPrvniHlaskaForhonta = hodnotaHlasky
+                    }
                 } else {
                     noveHlaskyObrana += hodnotaHlasky
                 }
@@ -909,6 +1008,7 @@ object MariasEngine {
                 naTahu = dalsi,
                 hlaskyForhont = noveHlaskyForhont,
                 hlaskyObrana = noveHlaskyObrana,
+                prvniHlaskaForhonta = novaPrvniHlaskaForhonta,
                 posledniUzavrenyStych = emptyList(),
                 posledniUzavrenyVitez = -1,
                 posledniHlaska = "$jmeno $akce ${karta.celyNazev()}$hlaskaPrirustekText.",
@@ -933,7 +1033,12 @@ object MariasEngine {
         var novyStav9Sedma = stav.stavDevatehoStychuSedma
         if (!stav.jeBetlNeboDurch && stav.cisloStychu == 9) {
             val tahFh = novyStych.firstOrNull { it.indexHrace == stav.indexForhonta }
-            if (tahFh != null && tahFh.karta.hodnota == HodnotaKarty.R7 && tahFh.karta.barva != stav.trumf) {
+            if (stav.variantaPravidel == VariantaPravidel.SVAZOVA) {
+                val hledanaPomocna = stav.pomocnaBarva
+                if (tahFh != null && hledanaPomocna != null && tahFh.karta == Karta(hledanaPomocna, HodnotaKarty.R7)) {
+                    novyStav9Sedma = if (bereForhont && viteznyTah.karta == tahFh.karta) 1 else -1
+                }
+            } else if (tahFh != null && tahFh.karta.hodnota == HodnotaKarty.R7 && tahFh.karta.barva != stav.trumf) {
                 novyStav9Sedma = if (bereForhont) 1 else -1
             }
         }
@@ -943,10 +1048,14 @@ object MariasEngine {
             val trumfSedma = Karta(stav.trumf, HodnotaKarty.R7)
             val tahTrumf7 = novyStych.firstOrNull { it.karta == trumfSedma }
             if (tahTrumf7 != null) {
-                novyStav10Sedma = if (tahTrumf7.indexHrace == stav.indexForhonta) {
-                    if (bereForhont) 1 else -1
-                } else {
-                    if (!bereForhont) 2 else -2
+                // Dle Pravidel ČSM u závazku Sto a sedma (a 2×7) nemůže obrana uhrát tichou sedmu
+                val zakazTicheSedmyObrany = stav.variantaPravidel == VariantaPravidel.SVAZOVA && stav.zavazek.hlasiSedmu
+                if (!zakazTicheSedmyObrany || tahTrumf7.indexHrace == stav.indexForhonta) {
+                    novyStav10Sedma = if (tahTrumf7.indexHrace == stav.indexForhonta) {
+                        if (bereForhont) 1 else -1
+                    } else {
+                        if (vitez == tahTrumf7.indexHrace) 2 else -2
+                    }
                 }
             }
         }
@@ -978,6 +1087,7 @@ object MariasEngine {
             bodyKaretObrana = noveBodyObrana,
             hlaskyForhont = noveHlaskyForhont,
             hlaskyObrana = noveHlaskyObrana,
+            prvniHlaskaForhonta = novaPrvniHlaskaForhonta,
             stavDevatehoStychuSedma = novyStav9Sedma,
             stavPoslednihoStychuSedma = novyStav10Sedma,
             faze = if (jeKonecSehravky) FazeMariase.KONEC else FazeMariase.SEHRAVKA,
@@ -1008,8 +1118,32 @@ object MariasEngine {
         hlaskyForhont: Int,
         hlaskyObrana: Int,
         stav9Sedma: Int,
-        stav10Sedma: Int
+        stav10Sedma: Int,
+        variantaPravidel: VariantaPravidel = VariantaPravidel.HOSPODSKA,
+        rezimMariase: RezimMariase = RezimMariase.VOLENY,
+        jednaHlaskaDoZakladuSta: Int = hlaskyForhont.coerceAtMost(40)
     ): Int {
+        if (variantaPravidel == VariantaPravidel.SVAZOVA) {
+            return MariasSvazovaPravidla.spoctiJednotkyForhontaSvazove(
+                rezimMariase = rezimMariase,
+                zavazek = zavazek,
+                trumf = trumf,
+                nasobekFlekHra = nasobekFlekHra,
+                nasobekFlekSedma = nasobekFlekSedma,
+                bodyKaretForhont = bodyKaretForhont,
+                bodyKaretObrana = bodyKaretObrana,
+                bodyTalonu = bodyTalonu,
+                hlaskyForhont = hlaskyForhont,
+                hlaskyObrana = hlaskyObrana,
+                jednaHlaskaDoZakladuSta = jednaHlaskaDoZakladuSta,
+                stav9Sedma = stav9Sedma,
+                stav10Sedma = stav10Sedma,
+                pocetStychuForhont = pocetStychuForhont,
+                pocetStychuObrana = pocetStychuObrana
+            )
+        }
+
+        // HOSPODSKÁ PRAVIDLA — ponechána beze změny
         if (zavazek == ZavazekMariase.BETL) {
             val s = 5 * nasobekFlekHra
             return if (pocetStychuForhont == 0) s else -s
@@ -1075,7 +1209,11 @@ object MariasEngine {
         if (stav.rezimMariase == RezimMariase.LIZACI) {
             return MariasVariantyEngine.vyhodnotLizaciMariase(stav)
         }
+        if (stav.variantaPravidel == VariantaPravidel.SVAZOVA) {
+            return MariasSvazovaPravidla.vyhodnotMariaseSvazove(stav)
+        }
 
+        // HOSPODSKÁ PRAVIDLA — ponechána beze změny
         val fh = stav.indexForhonta
         val forhontJmeno = stav.jmenaHracu.getOrElse(fh) { "Forhont" }
         val cerveneNasobek = if (!stav.jeBetlNeboDurch && stav.trumf == BarvaKarty.CERVENE) 2 else 1
@@ -1150,7 +1288,7 @@ object MariasEngine {
                 polozky.add(
                     PolozkaVyuctovaniMariase(
                         popis = "Hlášená stovka (${stav.nasobekFlekHra}×)",
-                        hodnotaText = if (uhralSto) "Uhráno ($celkemF b.)" else "Neuhral ($celkemF b.)",
+                        hodnotaText = if (uhralSto) "Uhráno ($celkemF b.)" else "Neuhrál ($celkemF b.)",
                         jeZvyraznena = true
                     )
                 )
@@ -1330,19 +1468,10 @@ object MariasEngine {
         }
 
         return VyuctovaniMariase(
-            typHryPlaceholder = Unit,
             nadpis = nadpis,
             podnadpis = "${stav.rezimMariase.plnyNazev} (${stav.zavazek.nazev}) • ${stav.variantaPravidel.kratkyNazev} pravidla",
             polozky = polozky,
             hraci = hraci
         )
     }
-
-    private fun VyuctovaniMariase(
-        typHryPlaceholder: Unit,
-        nadpis: String,
-        podnadpis: String,
-        polozky: List<PolozkaVyuctovaniMariase>,
-        hraci: List<HracVyuctovaniMariase>
-    ): VyuctovaniMariase = VyuctovaniMariase(nadpis = nadpis, podnadpis = podnadpis, polozky = polozky, hraci = hraci)
 }

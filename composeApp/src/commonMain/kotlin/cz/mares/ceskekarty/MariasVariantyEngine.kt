@@ -22,30 +22,45 @@ object MariasVariantyEngine {
         balicek: MutableList<Karta>,
         variantaPravidel: VariantaPravidel
     ): StavMarias {
-        val ruka0 = ArrayList<Karta>(10)
-        val ruka1 = ArrayList<Karta>(10)
-        val ruka2 = ArrayList<Karta>(10)
-        repeat(10) { if (balicek.isNotEmpty()) ruka0.add(balicek.removeAt(0)) }
-        repeat(10) { if (balicek.isNotEmpty()) ruka1.add(balicek.removeAt(0)) }
-        repeat(10) { if (balicek.isNotEmpty()) ruka2.add(balicek.removeAt(0)) }
-
+        val ruceMut = List(3) { ArrayList<Karta>(10) }
         val skrytyTalon = ArrayList<Karta>(2)
-        while (balicek.isNotEmpty() && skrytyTalon.size < 2) {
-            skrytyTalon.add(balicek.removeAt(0))
+
+        if (variantaPravidel == VariantaPravidel.SVAZOVA) {
+            // Dle Čl. VII odst. 3 Obecných pravidel ČSM se rozdává ve směru hraní (5-5-5-2-5-5-5)
+            val h0 = startForhont
+            val h1 = (startForhont + 1) % 3
+            val h2 = (startForhont + 2) % 3
+            repeat(5) { if (balicek.isNotEmpty()) ruceMut[h0].add(balicek.removeAt(0)) }
+            repeat(5) { if (balicek.isNotEmpty()) ruceMut[h1].add(balicek.removeAt(0)) }
+            repeat(5) { if (balicek.isNotEmpty()) ruceMut[h2].add(balicek.removeAt(0)) }
+            repeat(2) { if (balicek.isNotEmpty()) skrytyTalon.add(balicek.removeAt(0)) }
+            repeat(5) { if (balicek.isNotEmpty()) ruceMut[h0].add(balicek.removeAt(0)) }
+            repeat(5) { if (balicek.isNotEmpty()) ruceMut[h1].add(balicek.removeAt(0)) }
+            repeat(5) { if (balicek.isNotEmpty()) ruceMut[h2].add(balicek.removeAt(0)) }
+        } else {
+            repeat(10) { if (balicek.isNotEmpty()) ruceMut[0].add(balicek.removeAt(0)) }
+            repeat(10) { if (balicek.isNotEmpty()) ruceMut[1].add(balicek.removeAt(0)) }
+            repeat(10) { if (balicek.isNotEmpty()) ruceMut[2].add(balicek.removeAt(0)) }
+            while (balicek.isNotEmpty() && skrytyTalon.size < 2) {
+                skrytyTalon.add(balicek.removeAt(0))
+            }
         }
 
-        val ruce = listOf(
-            Karta.seradRuku(ruka0),
-            Karta.seradRuku(ruka1),
-            Karta.seradRuku(ruka2)
-        )
+        val ruce = ruceMut.map { Karta.seradRuku(it) }
         val rezimPravidelText = variantaPravidel.kratkyNazev.lowercase()
+
+        // Dle Čl. VII odst. 3 ČSM začíná licitovat zadák proti forhontovi (prostřední hráč vstoupí až po pasu jednoho z nich)
+        val zacinajiciDrazitel = if (variantaPravidel == VariantaPravidel.SVAZOVA) {
+            (startForhont + 2) % 3
+        } else {
+            startForhont
+        }
 
         return StavMarias(
             jmenaHracu = jmena,
             ruceHracu = ruce,
             indexForhonta = startForhont,
-            naTahu = startForhont,
+            naTahu = zacinajiciDrazitel,
             faze = FazeMariase.DRAZBA,
             trumf = null,
             volenoZTalonu = false,
@@ -67,7 +82,7 @@ object MariasVariantyEngine {
             hlaskyObrana = 0,
             stavDevatehoStychuSedma = 0,
             stavPoslednihoStychuSedma = 0,
-            posledniHlaska = "Licitovaný mariáš ($rezimPravidelText) — dražbu zahajuje ${jmena[startForhont]}.",
+            posledniHlaska = "Licitovaný mariáš ($rezimPravidelText) — dražbu zahajuje ${jmena[zacinajiciDrazitel]}.",
             cisloTahu = 1,
             variantaPravidel = variantaPravidel,
             posledniUzavrenyStych = emptyList(),
@@ -84,17 +99,37 @@ object MariasVariantyEngine {
         )
     }
 
+    private fun maPravoVyrovnatMam(stav: StavMarias, indexHrace: Int): Boolean {
+        if (stav.variantaPravidel != VariantaPravidel.SVAZOVA) return false
+        if (stav.nejvyssiNabidka == null || stav.prozatimniVitezDrazby == indexHrace) return false
+        val fh = stav.puvodniForhont
+        val prostredni = (fh + 1) % 3
+        if (indexHrace == fh) return true
+        // Odstoupil-li forhont, přebírá jeho postavení prostřední hráč (Čl. VII odst. 3 ČSM)
+        return indexHrace == prostredni && stav.pasovaliHraci.getOrElse(fh) { false }
+    }
+
     fun zjistiPovoleneNabidkyDrazby(stav: StavMarias, indexHrace: Int): List<ZavazekMariase> {
         if (stav.faze != FazeMariase.DRAZBA || stav.naTahu != indexHrace) return emptyList()
         if (stav.pasovaliHraci.getOrElse(indexHrace) { false }) return emptyList()
 
-        val minVaha = (stav.nejvyssiNabidka?.vahaDrazby ?: 0) + 1
+        val vp = stav.variantaPravidel
+        val aktualniVaha = stav.nejvyssiNabidka?.vahaProPravidla(vp) ?: 0
+        val minVaha = if (maPravoVyrovnatMam(stav, indexHrace)) {
+            aktualniVaha.coerceAtLeast(1)
+        } else {
+            aktualniVaha + 1
+        }
+
         val ruka = stav.ruceHracu.getOrNull(indexHrace) ?: return emptyList()
         val pocetSedem = ruka.count { it.hodnota == HodnotaKarty.R7 }
+        val poradi = ZavazekMariase.poradiDrazbyDlePravidel(vp)
 
-        return ZavazekMariase.poradiDrazby.filter { zav ->
-            if (zav.vahaDrazby < minVaha) return@filter false
-            if (stav.variantaPravidel == VariantaPravidel.SVAZOVA) {
+        return poradi.filter { zav ->
+            // V soutěžním licitovaném mariáši ČSM začíná licitace od Sedmy (Čl. I Pravidel soutěžního lic. mariáše),
+            // v Obecných pravidlech od Hry — povolíme od Hry, pokud hráč nemá sedmu, s přesným svazovým pořadím
+            if (zav.vahaProPravidla(vp) < minVaha) return@filter false
+            if (vp == VariantaPravidel.SVAZOVA) {
                 when {
                     zav.hlasiDveSedmy -> pocetSedem >= 2
                     zav.hlasiSedmu -> pocetSedem >= 1
@@ -104,6 +139,27 @@ object MariasVariantyEngine {
                 true
             }
         }
+    }
+
+    private fun najdiDalsihoAktivnihoVDrazbe(stav: StavMarias, aktualni: Int, pasovali: List<Boolean>): Int {
+        if (stav.variantaPravidel == VariantaPravidel.SVAZOVA) {
+            val fh = stav.puvodniForhont
+            val prostredni = (fh + 1) % 3
+            val zadak = (fh + 2) % 3
+            // Dokud nepasoval ani zadák, ani forhont, licitují jen oni dva mezi sebou (Čl. VII odst. 3 ČSM)
+            if (!pasovali[fh] && !pasovali[zadak]) {
+                return if (aktualni == zadak) fh else zadak
+            }
+            // Jakmile jeden z nich odstoupí, zapojí se prostřední hráč
+            for (kandidat in listOf(prostredni, fh, zadak)) {
+                if (kandidat != aktualni && !pasovali[kandidat]) return kandidat
+            }
+        }
+        for (krok in 1..3) {
+            val idx = (aktualni + krok) % 3
+            if (!pasovali.getOrElse(idx) { false }) return idx
+        }
+        return aktualni
     }
 
     fun provedNabidkuDrazby(
@@ -139,12 +195,12 @@ object MariasVariantyEngine {
                 )
             }
 
-            val dalsi = najdiDalsihoAktivnihoVDrazbe(indexHrace, novePasy)
+            val dalsi = najdiDalsihoAktivnihoVDrazbe(stav, indexHrace, novePasy)
             return stav.copy(
                 pasovaliHraci = novePasy,
                 naTahu = dalsi,
                 posledniHlaska = if (stav.nejvyssiNabidka != null) {
-                    "$jmeno říká Dál. Nejvyšší nabídka: ${stav.nejvyssiNabidka.nazev} (${stav.jmenaHracu[stav.prozatimniVitezDrazby]})."
+                    "$jmeno říká Dál. Nejvyšší nabídka: ${stav.nejvyssiNabidka.nazev} (${stav.jmenaHracu[stav.prozatimniVitezDrazby]}) — mluví ${stav.jmenaHracu[dalsi]}."
                 } else {
                     "$jmeno říká Dál — vyjadřuje se ${stav.jmenaHracu[dalsi]}."
                 },
@@ -155,10 +211,19 @@ object MariasVariantyEngine {
         val povolene = zjistiPovoleneNabidkyDrazby(stav, indexHrace)
         if (nabidka !in povolene) return stav
 
+        val vp = stav.variantaPravidel
+        val vyrovnalMam = stav.nejvyssiNabidka != null &&
+            nabidka.vahaProPravidla(vp) == stav.nejvyssiNabidka.vahaProPravidla(vp)
+
         val pasovaliOstatniDva = stav.pasovaliHraci.filterIndexed { i, _ -> i != indexHrace }.all { it }
-        val jeMaximalniNabidka = nabidka == ZavazekMariase.poradiDrazby.last()
+        val maxZavazek = ZavazekMariase.poradiDrazbyDlePravidel(vp).last()
+        val jeMaximalniNabidka = nabidka == maxZavazek && (!maPravoVyrovnatMam(
+            stav.copy(nejvyssiNabidka = nabidka, prozatimniVitezDrazby = indexHrace),
+            najdiDalsihoAktivnihoVDrazbe(stav, indexHrace, stav.pasovaliHraci)
+        ))
 
         if (pasovaliOstatniDva || jeMaximalniNabidka) {
+            val sloveso = if (vyrovnalMam) "říká Mám (${nabidka.nazev})" else "hlásí ${nabidka.nazev}"
             return ukonciDrazbuAPredejTalon(
                 stav = stav.copy(
                     nejvyssiNabidka = nabidka,
@@ -166,26 +231,19 @@ object MariasVariantyEngine {
                 ),
                 vitezIdx = indexHrace,
                 vydrazenyZavazek = nabidka,
-                uvodHlasky = "$jmeno hlásí ${nabidka.nazev} — "
+                uvodHlasky = "$jmeno $sloveso — "
             )
         }
 
-        val dalsi = najdiDalsihoAktivnihoVDrazbe(indexHrace, stav.pasovaliHraci)
+        val dalsi = najdiDalsihoAktivnihoVDrazbe(stav, indexHrace, stav.pasovaliHraci)
+        val akceText = if (vyrovnalMam) "říká Mám (${nabidka.nazev})" else "nabízí ${nabidka.nazev}"
         return stav.copy(
             nejvyssiNabidka = nabidka,
             prozatimniVitezDrazby = indexHrace,
             naTahu = dalsi,
-            posledniHlaska = "$jmeno nabízí ${nabidka.nazev}! Vyjadřuje se ${stav.jmenaHracu[dalsi]}.",
+            posledniHlaska = "$jmeno $akceText! Vyjadřuje se ${stav.jmenaHracu[dalsi]}.",
             cisloTahu = stav.cisloTahu + 1
         )
-    }
-
-    private fun najdiDalsihoAktivnihoVDrazbe(aktualni: Int, pasovali: List<Boolean>): Int {
-        for (krok in 1..3) {
-            val idx = (aktualni + krok) % 3
-            if (!pasovali.getOrElse(idx) { false }) return idx
-        }
-        return aktualni
     }
 
     private fun ukonciDrazbuAPredejTalon(
@@ -211,6 +269,7 @@ object MariasVariantyEngine {
                 zbytekProForhonta = emptyList(),
                 nejvyssiNabidka = vydrazenyZavazek,
                 prozatimniVitezDrazby = vitezIdx,
+                rukaForhontaPredTalonem = serazena,
                 posledniHlaska = "${uvodHlasky}$vitezJmeno vyhrál dražbu (${vydrazenyZavazek.nazev}), bere talon a odkládá 2 karty.",
                 cisloTahu = stav.cisloTahu + 1
             )
@@ -228,6 +287,7 @@ object MariasVariantyEngine {
                 zbytekProForhonta = emptyList(),
                 nejvyssiNabidka = vydrazenyZavazek,
                 prozatimniVitezDrazby = vitezIdx,
+                rukaForhontaPredTalonem = serazena,
                 posledniHlaska = "${uvodHlasky}$vitezJmeno vyhrál dražbu (${vydrazenyZavazek.nazev}), bere talon a volí trumf z 12 karet.",
                 cisloTahu = stav.cisloTahu + 1
             )
@@ -238,32 +298,32 @@ object MariasVariantyEngine {
         if (stav.rezimMariase != RezimMariase.LICITOVANY || stav.nejvyssiNabidka == null) {
             return BarvaKarty.entries.toSet()
         }
-        val minVaha = stav.nejvyssiNabidka.vahaDrazby
-        if (stav.variantaPravidel == VariantaPravidel.HOSPODSKA || minVaha <= ZavazekMariase.STO.vahaDrazby) {
+        val vp = stav.variantaPravidel
+        val vydrazeny = stav.nejvyssiNabidka
+        if (vp == VariantaPravidel.HOSPODSKA || !vydrazeny.hlasiSedmu) {
             return BarvaKarty.entries.toSet()
         }
         val ruka = stav.ruceHracu.getOrNull(stav.indexForhonta) ?: return BarvaKarty.entries.toSet()
         val pocetSedem = ruka.count { it.hodnota == HodnotaKarty.R7 }
         val vhodne = BarvaKarty.entries.filter { barva ->
             val maTrumf7 = Karta(barva, HodnotaKarty.R7) in ruka
-            when {
-                minVaha >= ZavazekMariase.HRA_A_DVE_SEDMY.vahaDrazby -> maTrumf7 && pocetSedem >= 2
-                else -> maTrumf7
-            }
+            if (vydrazeny.hlasiDveSedmy) maTrumf7 && pocetSedem >= 2 else maTrumf7
         }.toSet()
         return vhodne.ifEmpty { BarvaKarty.entries.toSet() }
     }
 
     fun muzeVolitRovnouBetl(stav: StavMarias): Boolean {
         if (stav.rezimMariase != RezimMariase.LICITOVANY) return true
-        val minVaha = stav.nejvyssiNabidka?.vahaDrazby ?: 1
-        return ZavazekMariase.BETL.vahaDrazby >= minVaha
+        val vp = stav.variantaPravidel
+        val minVaha = stav.nejvyssiNabidka?.vahaProPravidla(vp) ?: 1
+        return ZavazekMariase.BETL.vahaProPravidla(vp) >= minVaha
     }
 
     fun muzeVolitRovnouDurch(stav: StavMarias): Boolean {
         if (stav.rezimMariase != RezimMariase.LICITOVANY) return true
-        val minVaha = stav.nejvyssiNabidka?.vahaDrazby ?: 1
-        return ZavazekMariase.DURCH.vahaDrazby >= minVaha
+        val vp = stav.variantaPravidel
+        val minVaha = stav.nejvyssiNabidka?.vahaProPravidla(vp) ?: 1
+        return ZavazekMariase.DURCH.vahaProPravidla(vp) >= minVaha
     }
 
     private fun jeRukaNaDurch(ruka: List<Karta>): Boolean {
@@ -331,36 +391,43 @@ object MariasVariantyEngine {
                 Karta(barva, HodnotaKarty.SVRSEK) in ruka &&
                 Karta(barva, HodnotaKarty.KRAL) in ruka
             ) 40 else 0
-            val hl20 = BarvaKarty.entries.count { vb ->
+            val pocetHl20 = BarvaKarty.entries.count { vb ->
                 vb != barva && Karta(vb, HodnotaKarty.SVRSEK) in ruka && Karta(vb, HodnotaKarty.KRAL) in ruka
-            } * 20
+            }
+            // Ve svazovém mariáši platí do základu Sta nejvýše jedna hláška!
+            val zapocitanaHlaskaSto = if (variantaPravidel == VariantaPravidel.SVAZOVA) {
+                if (hl40 > 0) 40 else if (pocetHl20 > 0) 20 else 0
+            } else {
+                hl40 + pocetHl20 * 20
+            }
             val maTrumf7 = Karta(barva, HodnotaKarty.R7) in ruka
+            val nejdelsiPomocna7 = ruka
+                .filter { it.hodnota == HodnotaKarty.R7 && it.barva != barva }
+                .maxOfOrNull { s7 -> ruka.count { it.barva == s7.barva } } ?: 0
 
-            val odhadSily = trumfy.size * 9 +
-                trumfBody * 9 +
-                vedlejsiEsa * 12 +
-                kryteVedlejsi10 * 9 +
-                hl40 + hl20 + 10
+            val odhadKaret = trumfy.size * 9 + trumfBody * 9 + vedlejsiEsa * 12 + kryteVedlejsi10 * 9 + 10
+            val odhadProSto = odhadKaret + zapocitanaHlaskaSto
+            val odhadProHru = odhadKaret + hl40 + pocetHl20 * 20
 
             val kandidat = when {
-                trumfy.size >= 5 && maTrumf7 && pocetSedemCelkem >= 2 && odhadSily >= 106 ->
+                trumfy.size >= 5 && maTrumf7 && pocetSedemCelkem >= 2 && nejdelsiPomocna7 >= 4 && zapocitanaHlaskaSto > 0 && odhadProSto >= 106 ->
                     ZavazekMariase.STO_A_DVE_SEDMY
-                trumfy.size >= 5 && maTrumf7 && pocetSedemCelkem >= 2 && odhadSily >= 86 ->
+                trumfy.size >= 5 && maTrumf7 && pocetSedemCelkem >= 2 && nejdelsiPomocna7 >= 4 && odhadProHru >= 88 ->
                     ZavazekMariase.HRA_A_DVE_SEDMY
-                trumfy.size >= 5 && maTrumf7 && odhadSily >= 102 ->
+                trumfy.size >= 5 && maTrumf7 && (variantaPravidel == VariantaPravidel.HOSPODSKA || zapocitanaHlaskaSto > 0) && odhadProSto >= 102 ->
                     ZavazekMariase.STO_A_SEDMA
-                trumfy.size >= 4 && odhadSily >= 98 ->
+                trumfy.size >= 4 && (variantaPravidel == VariantaPravidel.HOSPODSKA || zapocitanaHlaskaSto > 0) && odhadProSto >= 98 ->
                     ZavazekMariase.STO
-                trumfy.size >= 5 && maTrumf7 && odhadSily >= 76 ->
+                trumfy.size >= 5 && maTrumf7 && odhadProHru >= 76 ->
                     ZavazekMariase.HRA_A_SEDMA
-                trumfy.size >= 4 && odhadSily >= 66 ->
+                trumfy.size >= 4 && odhadProHru >= 66 ->
                     ZavazekMariase.HRA
-                variantaPravidel == VariantaPravidel.HOSPODSKA && trumfy.size >= 4 && odhadSily >= 62 ->
+                variantaPravidel == VariantaPravidel.HOSPODSKA && trumfy.size >= 4 && odhadProHru >= 62 ->
                     ZavazekMariase.HRA
                 else -> null
             }
 
-            if (kandidat != null && (nejlepsi == null || kandidat.vahaDrazby > nejlepsi.vahaDrazby)) {
+            if (kandidat != null && (nejlepsi == null || kandidat.vahaProPravidla(variantaPravidel) > nejlepsi.vahaProPravidla(variantaPravidel))) {
                 nejlepsi = kandidat
             }
         }
@@ -373,32 +440,32 @@ object MariasVariantyEngine {
         if (povolene.isEmpty()) {
             return provedNabidkuDrazby(stav, idx, null)
         }
+        val vp = stav.variantaPravidel
         val ruka = stav.ruceHracu.getOrNull(idx) ?: return provedNabidkuDrazby(stav, idx, null)
-        val strop = ohodnotStropRukyProDrazbu(ruka, stav.variantaPravidel)
+        val strop = ohodnotStropRukyProDrazbu(ruka, vp)
             ?: return provedNabidkuDrazby(stav, idx, null)
 
-        val dosazitelne = povolene.filter { it.vahaDrazby <= strop.vahaDrazby }
+        val dosazitelne = povolene.filter { it.vahaProPravidla(vp) <= strop.vahaProPravidla(vp) }
         if (dosazitelne.isEmpty()) {
             return provedNabidkuDrazby(stav, idx, null)
         }
 
-        val nabidka = if (strop.jeBezTrumfu && strop in dosazitelne && stav.nejvyssiNabidka != null) {
-            dosazitelne.first()
-        } else {
-            dosazitelne.first()
-        }
-        return provedNabidkuDrazby(stav, idx, nabidka)
+        return provedNabidkuDrazby(stav, idx, dosazitelne.first())
     }
 
     fun zvolTrumfPoDrazbeBot(stav: StavMarias): StavMarias {
         val idx = stav.indexForhonta
         val ruka12 = stav.ruceHracu.getOrNull(idx) ?: return stav
+        val vp = stav.variantaPravidel
         val vydrazeno = stav.nejvyssiNabidka ?: ZavazekMariase.HRA
 
-        if (muzeVolitRovnouDurch(stav) && jeRukaNaDurch(ruka12.take(10))) {
+        if (muzeVolitRovnouDurch(stav) && !vydrazeno.hlasiDveSedmy && jeRukaNaDurch(ruka12.take(10))) {
             return MariasEngine.zvolTrumfNeboHruBezTrumfu(stav, null, false, ZavazekMariase.DURCH)
         }
-        if (muzeVolitRovnouBetl(stav) && vydrazeno.vahaDrazby <= ZavazekMariase.BETL.vahaDrazby && jeRukaNaBetl(ruka12.drop(2))) {
+        if (muzeVolitRovnouBetl(stav) &&
+            vydrazeno.vahaProPravidla(vp) <= ZavazekMariase.BETL.vahaProPravidla(vp) &&
+            jeRukaNaBetl(ruka12.drop(2))
+        ) {
             return MariasEngine.zvolTrumfNeboHruBezTrumfu(stav, null, false, ZavazekMariase.BETL)
         }
 
@@ -561,12 +628,10 @@ object MariasVariantyEngine {
         val ruka = stav.ruceHracu.getOrNull(indexHrace) ?: return emptySet()
         if (ruka.isEmpty()) return emptySet()
 
-        // Dokud v talonu leží karty k lízání, nemusí se přiznávat barva ani trumfovat
         if (stav.lizaciBalicek.isNotEmpty() || stav.aktualniStych.isEmpty()) {
             return ruka.toSet()
         }
 
-        // Posledních 5 štychů po dobrání talonu: přísná povinnost přiznat barvu, přebít či trumfovat
         val vynesena = stav.aktualniStych.first().karta
         val vBarve = ruka.filter { it.barva == vynesena.barva }
         if (vBarve.isNotEmpty()) {
@@ -726,160 +791,15 @@ object MariasVariantyEngine {
         )
     }
 
-    private fun soucastHlaskyVRuce(ruka: List<Karta>, karta: Karta): Boolean {
-        if (karta.hodnota != HodnotaKarty.SVRSEK && karta.hodnota != HodnotaKarty.KRAL) return false
-        val druha = if (karta.hodnota == HodnotaKarty.SVRSEK) HodnotaKarty.KRAL else HodnotaKarty.SVRSEK
-        return ruka.any { it.barva == karta.barva && it.hodnota == druha }
-    }
-
-    fun provedTahBotaLizaci(stav: StavMarias): StavMarias {
-        val idx = stav.naTahu
-        if (muzeVymenitTrumfovouSedmu(stav, idx)) {
-            return vymenTrumfovouSedmu(stav, idx)
-        }
-
-        val povolene = zjistiPovoleneKartyLizaci(stav, idx).toList()
-        if (povolene.isEmpty()) return stav
-        val ruka = stav.ruceHracu[idx]
-        val trumf = stav.trumf
-
-        // 1. Volná fáze s dobíráním z talonu (šetři trumfy a esa/desítky, sbírej soupeřovy body)
-        if (stav.lizaciBalicek.isNotEmpty()) {
-            if (stav.aktualniStych.isEmpty()) {
-                val hlaskovaKarta = povolene.firstOrNull { k ->
-                    soucastHlaskyVRuce(ruka, k) && k.barva != trumf
-                } ?: povolene.firstOrNull { k ->
-                    soucastHlaskyVRuce(ruka, k)
-                }
-                if (hlaskovaKarta != null) {
-                    return zahrajKartuLizaci(stav, idx, hlaskovaKarta)
-                }
-
-                val levneNetrumfy = povolene.filter { k ->
-                    k.barva != trumf &&
-                        k.hodnota.bodyMariasSedma == 0 &&
-                        k.hodnota != HodnotaKarty.KRAL &&
-                        k.hodnota != HodnotaKarty.SVRSEK
-                }
-                if (levneNetrumfy.isNotEmpty()) {
-                    val vynes = levneNetrumfy.minByOrNull { it.hodnota.silaMarias } ?: levneNetrumfy.first()
-                    return zahrajKartuLizaci(stav, idx, vynes)
-                }
-
-                val netrumfBezBodu = povolene.filter { it.barva != trumf && it.hodnota.bodyMariasSedma == 0 }
-                if (netrumfBezBodu.isNotEmpty()) {
-                    return zahrajKartuLizaci(stav, idx, netrumfBezBodu.minByOrNull { it.hodnota.silaMarias }!!)
-                }
-
-                val nejlevnejsi = povolene.minWithOrNull(
-                    compareBy<Karta>(
-                        { if (it.barva == trumf) 1 else 0 },
-                        { it.hodnota.bodyMariasSedma },
-                        { it.hodnota.silaMarias }
-                    )
-                ) ?: povolene.first()
-                return zahrajKartuLizaci(stav, idx, nejlevnejsi)
-            } else {
-                val vynesena = stav.aktualniStych.first().karta
-                val jeBodovana = vynesena.hodnota.bodyMariasSedma >= 10
-
-                if (jeBodovana) {
-                    val vyssiStejneBarvy = povolene
-                        .filter { it.barva == vynesena.barva && it.hodnota.silaMarias > vynesena.hodnota.silaMarias }
-                        .minByOrNull { it.hodnota.silaMarias }
-                    if (vyssiStejneBarvy != null) {
-                        return zahrajKartuLizaci(stav, idx, vyssiStejneBarvy)
-                    }
-                    if (trumf != null && vynesena.barva != trumf) {
-                        val levnyTrumf = povolene
-                            .filter { it.barva == trumf && it.hodnota != HodnotaKarty.R7 }
-                            .minByOrNull { it.hodnota.silaMarias }
-                        if (levnyTrumf != null) {
-                            return zahrajKartuLizaci(stav, idx, levnyTrumf)
-                        }
-                    }
-                } else {
-                    val levnePrebitiVBarve = povolene.filter { k ->
-                        k.barva == vynesena.barva &&
-                            k.barva != trumf &&
-                            k.hodnota.silaMarias > vynesena.hodnota.silaMarias &&
-                            k.hodnota.bodyMariasSedma == 0 &&
-                            (soucastHlaskyVRuce(ruka, k) || k.hodnota == HodnotaKarty.SPODEK || k.hodnota == HodnotaKarty.R9)
-                    }.minByOrNull { it.hodnota.silaMarias }
-                    if (levnePrebitiVBarve != null) {
-                        return zahrajKartuLizaci(stav, idx, levnePrebitiVBarve)
-                    }
-                }
-
-                val odhoz = povolene.minWithOrNull(
-                    compareBy<Karta>(
-                        { if (it.barva == trumf) 1 else 0 },
-                        { it.hodnota.bodyMariasSedma },
-                        { if (soucastHlaskyVRuce(ruka, it)) 1 else 0 },
-                        { if (it.hodnota == HodnotaKarty.KRAL || it.hodnota == HodnotaKarty.SVRSEK) 1 else 0 },
-                        { it.hodnota.silaMarias }
-                    )
-                ) ?: povolene.first()
-                return zahrajKartuLizaci(stav, idx, odhoz)
-            }
-        }
-
-        // 2. Koncovka posledních 5 štychů po dobrání talonu (přísně na barvu a trumf)
-        val trumfSedma = trumf?.let { Karta(it, HodnotaKarty.R7) }
-        if (stav.aktualniStych.isEmpty()) {
-            val hlaskova = povolene.firstOrNull { soucastHlaskyVRuce(ruka, it) }
-            if (hlaskova != null) {
-                return zahrajKartuLizaci(stav, idx, hlaskova)
-            }
-            val bezTrumfoveSedmy = if (trumfSedma != null && povolene.size > 1) {
-                povolene.filterNot { it == trumfSedma }
-            } else {
-                povolene
-            }
-            val eso = bezTrumfoveSedmy.firstOrNull { it.hodnota == HodnotaKarty.ESO && it.barva != trumf }
-                ?: bezTrumfoveSedmy.firstOrNull { it.hodnota == HodnotaKarty.ESO }
-            if (eso != null) {
-                return zahrajKartuLizaci(stav, idx, eso)
-            }
-            val vybrana = bezTrumfoveSedmy.maxByOrNull { it.hodnota.silaMarias } ?: povolene.first()
-            return zahrajKartuLizaci(stav, idx, vybrana)
-        } else {
-            val vynesena = stav.aktualniStych.first().karta
-            val vitezne = povolene.filter { kandidatka ->
-                urciVitezeDvojStychu(
-                    stav.aktualniStych.first(),
-                    TahStychuMariase(idx, "", kandidatka),
-                    trumf
-                ) == idx
-            }
-            if (vitezne.isNotEmpty()) {
-                val vybranaVitezna = if (vynesena.hodnota.bodyMariasSedma >= 10) {
-                    vitezne.maxByOrNull { it.hodnota.bodyMariasSedma * 10 - it.hodnota.silaMarias }!!
-                } else {
-                    vitezne.filterNot { it == trumfSedma }.minByOrNull { it.hodnota.silaMarias }
-                        ?: vitezne.minByOrNull { it.hodnota.silaMarias }!!
-                }
-                return zahrajKartuLizaci(stav, idx, vybranaVitezna)
-            }
-            val nejlevnejsiProhrana = povolene.minWithOrNull(
-                compareBy<Karta>(
-                    { if (it == trumfSedma) 1 else 0 },
-                    { it.hodnota.bodyMariasSedma },
-                    { it.hodnota.silaMarias }
-                )
-            ) ?: povolene.first()
-            return zahrajKartuLizaci(stav, idx, nejlevnejsiProhrana)
-        }
-    }
-
     fun vyhodnotLizaciMariase(stav: StavMarias): VyuctovaniMariase {
         val idxA = stav.indexForhonta
         val idxB = 1 - idxA
         val jmenoA = stav.jmenaHracu.getOrElse(idxA) { "Hráč 1" }
         val jmenoB = stav.jmenaHracu.getOrElse(idxB) { "Hráč 2" }
+        val jeSvazova = stav.variantaPravidel == VariantaPravidel.SVAZOVA
 
-        val platneHlaskyA = if (stav.pocetStychuForhont > 0) stav.hlaskyForhont else 0
-        val platneHlaskyB = if (stav.pocetStychuObrana > 0) stav.hlaskyObrana else 0
+        val platneHlaskyA = if (jeSvazova || stav.pocetStychuForhont > 0) stav.hlaskyForhont else 0
+        val platneHlaskyB = if (jeSvazova || stav.pocetStychuObrana > 0) stav.hlaskyObrana else 0
         val celkemA = stav.bodyKaretForhont + platneHlaskyA
         val celkemB = stav.bodyKaretObrana + platneHlaskyB
 
@@ -928,7 +848,11 @@ object MariasVariantyEngine {
         var jednotkyProA = 0
         if (bodyViteze >= 100) {
             val desitkyNadSto = (bodyViteze - 100) / 10
-            val sazbaStovky = (2 + desitkyNadSto) * cerveneNasobek
+            val sazbaStovky = if (jeSvazova) {
+                2 * (1 + desitkyNadSto) * cerveneNasobek
+            } else {
+                (2 + desitkyNadSto) * cerveneNasobek
+            }
             jednotkyProA += smerProA * sazbaStovky
             val jmenoVit = stav.jmenaHracu.getOrElse(vitezBodu) { "Vítěz" }
             polozky.add(
@@ -950,7 +874,7 @@ object MariasVariantyEngine {
             )
         }
 
-        if (stychyPorazeneho == 0) {
+        if (!jeSvazova && stychyPorazeneho == 0) {
             val sazbaKanar = 2 * cerveneNasobek
             jednotkyProA += smerProA * sazbaKanar
             polozky.add(
@@ -962,47 +886,45 @@ object MariasVariantyEngine {
             )
         }
 
+        val sazbaTicha7 = (if (jeSvazova) 1 else 2) * cerveneNasobek
+        val sazbaZabita7 = (if (jeSvazova) 1 else 4) * cerveneNasobek
         when (stav.stavPoslednihoStychuSedma) {
             1 -> {
-                val s7 = 2 * cerveneNasobek
-                jednotkyProA += s7
+                jednotkyProA += sazbaTicha7
                 polozky.add(
                     PolozkaVyuctovaniMariase(
                         popis = "Tichá sedma v 16. štychu ($jmenoA)",
-                        hodnotaText = "+${s7 * 10} b.",
+                        hodnotaText = "+${sazbaTicha7 * 10} b.",
                         jeZvyraznena = true
                     )
                 )
             }
             -1 -> {
-                val z7 = 4 * cerveneNasobek
-                jednotkyProA -= z7
+                jednotkyProA -= sazbaZabita7
                 polozky.add(
                     PolozkaVyuctovaniMariase(
                         popis = "Zabitá tichá sedma ($jmenoB zabil tichou sedmu)",
-                        hodnotaText = "${z7 * 10} b.",
+                        hodnotaText = "${sazbaZabita7 * 10} b.",
                         jeZvyraznena = true
                     )
                 )
             }
             2 -> {
-                val s7 = 2 * cerveneNasobek
-                jednotkyProA -= s7
+                jednotkyProA -= sazbaTicha7
                 polozky.add(
                     PolozkaVyuctovaniMariase(
                         popis = "Tichá sedma v 16. štychu ($jmenoB)",
-                        hodnotaText = "+${s7 * 10} b.",
+                        hodnotaText = "+${sazbaTicha7 * 10} b.",
                         jeZvyraznena = true
                     )
                 )
             }
             -2 -> {
-                val z7 = 4 * cerveneNasobek
-                jednotkyProA += z7
+                jednotkyProA += sazbaZabita7
                 polozky.add(
                     PolozkaVyuctovaniMariase(
                         popis = "Zabitá tichá sedma ($jmenoA zabil tichou sedmu)",
-                        hodnotaText = "${z7 * 10} b.",
+                        hodnotaText = "${sazbaZabita7 * 10} b.",
                         jeZvyraznena = true
                     )
                 )

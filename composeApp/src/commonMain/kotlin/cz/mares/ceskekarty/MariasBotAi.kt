@@ -5,9 +5,12 @@ import kotlin.random.Random
 private class CitacUzluMarias(var zbyva: Int)
 
 private class SimMarias3(
+    val variantaPravidel: VariantaPravidel,
+    val rezimMariase: RezimMariase,
     val indexForhonta: Int,
     val zavazek: ZavazekMariase,
     val trumf: BarvaKarty?,
+    val pomocnaBarva: BarvaKarty?,
     val nasobekFlekHra: Int,
     val nasobekFlekSedma: Int,
     val bodyTalonu: Int,
@@ -21,12 +24,15 @@ private class SimMarias3(
     val bodyO: Int,
     val hlaskyF: Int,
     val hlaskyO: Int,
+    val prvniHlaskaF: Int,
+    val maskaHlasekF: Int,
     val stav9Sedma: Int,
     val stav10Sedma: Int,
     val jeKonec: Boolean
 )
 
 private class SimLizaciEndgame(
+    val variantaPravidel: VariantaPravidel,
     val trumf: BarvaKarty?,
     val ruce: List<List<Karta>>,
     val stych: List<TahStychuMariase>,
@@ -182,6 +188,7 @@ internal object MariasBotAi {
             return MariasEngine.potvrdTalonAZavazek(stav, odhoz, stav.zavazek)
         }
 
+        val vp = stav.variantaPravidel
         val ruka12 = stav.ruceHracu[stav.indexForhonta]
         val trumf = stav.trumf
         val zakladniOdhoz = vyberDveKartyDoTalonuBot(stav, povoleneZavazky.first())
@@ -196,21 +203,33 @@ internal object MariasBotAi {
         val trumfVysoke = trumfy.count {
             it.hodnota == HodnotaKarty.ESO || it.hodnota == HodnotaKarty.R10 || it.hodnota == HodnotaKarty.KRAL
         }
-        var hlaskyVlastni = 0
-        for (b in BarvaKarty.entries) {
-            if (Karta(b, HodnotaKarty.SVRSEK) in ruka10 && Karta(b, HodnotaKarty.KRAL) in ruka10) {
-                hlaskyVlastni += if (b == trumf) 40 else 20
-            }
+
+        val maHl40 = trumf != null && Karta(trumf, HodnotaKarty.SVRSEK) in ruka10 && Karta(trumf, HodnotaKarty.KRAL) in ruka10
+        val pocetHl20 = BarvaKarty.entries.count { b ->
+            b != trumf && Karta(b, HodnotaKarty.SVRSEK) in ruka10 && Karta(b, HodnotaKarty.KRAL) in ruka10
         }
-        val odhadBodu = trumfy.size * 8 + trumfVysoke * 9 + vedlejsiEsa * 12 + vedlejsiRenonsy * 5 + hlaskyVlastni + 10
+        val hlaskyProSto = if (vp == VariantaPravidel.SVAZOVA) {
+            if (maHl40) 40 else if (pocetHl20 > 0) 20 else 0
+        } else {
+            (if (maHl40) 40 else 0) + pocetHl20 * 20
+        }
+
+        val odhadKaret = trumfy.size * 8 + trumfVysoke * 9 + vedlejsiEsa * 12 + vedlejsiRenonsy * 5 + 10
+        val odhadProSto = odhadKaret + hlaskyProSto
+        val maAlesponJednuHlasku = hlaskyProSto > 0
 
         val chteny = when {
             ZavazekMariase.STO_A_DVE_SEDMY in povoleneZavazky &&
-                maTrumf7 && maTrumfEso && pocetVsechSedem >= 2 && trumfy.size >= 6 && odhadBodu >= 110 ->
+                maTrumf7 && maTrumfEso && pocetVsechSedem >= 2 && trumfy.size >= 6 &&
+                (vp == VariantaPravidel.HOSPODSKA || maAlesponJednuHlasku) && odhadProSto >= 110 ->
                 ZavazekMariase.STO_A_DVE_SEDMY
-            ZavazekMariase.STO_A_SEDMA in povoleneZavazky && maTrumf7 && trumfy.size >= 5 && odhadBodu >= 105 ->
+            ZavazekMariase.STO_A_SEDMA in povoleneZavazky &&
+                maTrumf7 && trumfy.size >= 5 &&
+                (vp == VariantaPravidel.HOSPODSKA || maAlesponJednuHlasku) && odhadProSto >= 105 ->
                 ZavazekMariase.STO_A_SEDMA
-            ZavazekMariase.STO in povoleneZavazky && trumfy.size >= 4 && odhadBodu >= 102 ->
+            ZavazekMariase.STO in povoleneZavazky &&
+                trumfy.size >= 4 &&
+                (vp == VariantaPravidel.HOSPODSKA || maAlesponJednuHlasku) && odhadProSto >= 102 ->
                 ZavazekMariase.STO
             ZavazekMariase.HRA_A_SEDMA in povoleneZavazky && maTrumf7 && trumfy.size >= 5 && trumfVysoke >= 2 ->
                 ZavazekMariase.HRA_A_SEDMA
@@ -218,7 +237,8 @@ internal object MariasBotAi {
                 povoleneZavazky.first()
         }
 
-        val definitivniZavazek = if (chteny.vahaDrazby >= (stav.nejvyssiNabidka?.vahaDrazby ?: 1) && chteny in povoleneZavazky) {
+        val minVaha = stav.nejvyssiNabidka?.vahaProPravidla(vp) ?: 1
+        val definitivniZavazek = if (chteny.vahaProPravidla(vp) >= minVaha && chteny in povoleneZavazky) {
             chteny
         } else {
             povoleneZavazky.first()
@@ -261,8 +281,13 @@ internal object MariasBotAi {
                     BarvaKarty.entries.any { b -> ruka.none { it.barva == b } }
                 else -> trumfy.size >= 4 || (trumfy.size >= 3 && (esa >= 2 || ma40))
             }
+            val ctyriPomocne = stav.variantaPravidel == VariantaPravidel.SVAZOVA &&
+                stav.zavazek.hlasiDveSedmy &&
+                stav.pomocnaBarva != null &&
+                ruka.count { it.barva == stav.pomocnaBarva } >= 4
             val daFlekSedma = lzeSedma && stav.nasobekFlekSedma == 1 && trumf != null && (
-                Karta(trumf, HodnotaKarty.R7) in ruka ||
+                ctyriPomocne ||
+                    Karta(trumf, HodnotaKarty.R7) in ruka ||
                     (trumfy.size >= 4 && trumfy.any { it.hodnota == HodnotaKarty.ESO || it.hodnota == HodnotaKarty.R10 }) ||
                     (trumfy.size >= 3 && Karta(trumf, HodnotaKarty.ESO) in ruka && Karta(trumf, HodnotaKarty.R10) in ruka)
                 )
@@ -274,10 +299,36 @@ internal object MariasBotAi {
     // 3HRÁČOVÁ SEHRÁVKA: Férové Monte Carlo (PIMC) + Alpha-Beta Minimax
     // =========================================================================
 
+    private fun omezHlaseneSedmySim(sim: SimMarias3, hrac: Int, zakladni: List<Karta>): List<Karta> {
+        if (sim.variantaPravidel != VariantaPravidel.SVAZOVA) return zakladni
+        if (hrac != sim.indexForhonta || !sim.zavazek.hlasiSedmu || zakladni.size <= 1) return zakladni
+        val trumf = sim.trumf ?: return zakladni
+        val trumf7 = Karta(trumf, HodnotaKarty.R7)
+        val pomocna7 = if (sim.zavazek.hlasiDveSedmy && sim.pomocnaBarva != null) {
+            Karta(sim.pomocnaBarva, HodnotaKarty.R7)
+        } else null
+
+        var upravene = zakladni
+        if (sim.cisloStychu < 10 && trumf7 in upravene) {
+            val bez = upravene.filterNot { it == trumf7 }
+            if (bez.isNotEmpty()) upravene = bez
+        }
+        if (pomocna7 != null && pomocna7 in upravene) {
+            val jinePomocne = upravene.filter { it.barva == pomocna7.barva && it != pomocna7 }
+            if (jinePomocne.isNotEmpty()) {
+                upravene = upravene.filterNot { it == pomocna7 }
+            } else if (sim.cisloStychu < 9) {
+                val bez = upravene.filterNot { it == pomocna7 }
+                if (bez.isNotEmpty()) upravene = bez
+            }
+        }
+        return upravene.ifEmpty { zakladni }
+    }
+
     private fun povoleneSim3(sim: SimMarias3, hrac: Int): List<Karta> {
         val ruka = sim.ruce[hrac]
         if (ruka.isEmpty()) return emptyList()
-        if (sim.stych.isEmpty()) return ruka
+        if (sim.stych.isEmpty()) return omezHlaseneSedmySim(sim, hrac, ruka)
 
         val barvaVynosu = sim.stych.first().karta.barva
         val bezTrumfu = sim.zavazek.jeBezTrumfu
@@ -286,25 +337,31 @@ internal object MariasBotAi {
         val vBarve = ruka.filter { it.barva == barvaVynosu }
         if (vBarve.isNotEmpty()) {
             val uzPadlCiziTrumf = trumf != null && barvaVynosu != trumf && sim.stych.any { it.karta.barva == trumf }
-            if (uzPadlCiziTrumf) return vBarve
-            val maxSila = sim.stych.filter { it.karta.barva == barvaVynosu }.maxOf { it.karta.silaProMarias(bezTrumfu) }
-            val vyssi = vBarve.filter { it.silaProMarias(bezTrumfu) > maxSila }
-            return vyssi.ifEmpty { vBarve }
+            val zaklad = if (uzPadlCiziTrumf) {
+                vBarve
+            } else {
+                val maxSila = sim.stych.filter { it.karta.barva == barvaVynosu }.maxOf { it.karta.silaProMarias(bezTrumfu) }
+                val vyssi = vBarve.filter { it.silaProMarias(bezTrumfu) > maxSila }
+                vyssi.ifEmpty { vBarve }
+            }
+            return omezHlaseneSedmySim(sim, hrac, zaklad)
         }
 
         if (trumf != null) {
             val trumfy = ruka.filter { it.barva == trumf }
             if (trumfy.isNotEmpty()) {
                 val trumfyNaStole = sim.stych.filter { it.karta.barva == trumf }
-                if (trumfyNaStole.isNotEmpty()) {
+                val zaklad = if (trumfyNaStole.isNotEmpty()) {
                     val maxTrumf = trumfyNaStole.maxOf { it.karta.silaProMarias(false) }
                     val vyssiTrumfy = trumfy.filter { it.silaProMarias(false) > maxTrumf }
-                    return vyssiTrumfy.ifEmpty { trumfy }
+                    vyssiTrumfy.ifEmpty { trumfy }
+                } else {
+                    trumfy
                 }
-                return trumfy
+                return omezHlaseneSedmySim(sim, hrac, zaklad)
             }
         }
-        return ruka
+        return omezHlaseneSedmySim(sim, hrac, ruka)
     }
 
     private fun simZahraj3(sim: SimMarias3, karta: Karta): SimMarias3 {
@@ -319,21 +376,32 @@ internal object MariasBotAi {
 
         var noveHlF = sim.hlaskyF
         var noveHlO = sim.hlaskyO
+        var novaPrvniHlF = sim.prvniHlaskaF
+        var novaMaskaHlF = sim.maskaHlasekF
         val bezTrumfu = sim.zavazek.jeBezTrumfu
         if (!bezTrumfu && (karta.hodnota == HodnotaKarty.SVRSEK || karta.hodnota == HodnotaKarty.KRAL)) {
             val parova = if (karta.hodnota == HodnotaKarty.SVRSEK) HodnotaKarty.KRAL else HodnotaKarty.SVRSEK
             if (zbylaRuka.any { it.barva == karta.barva && it.hodnota == parova }) {
                 val bodyHl = if (karta.barva == sim.trumf) 40 else 20
-                if (hrac == sim.indexForhonta) noveHlF += bodyHl else noveHlO += bodyHl
+                if (hrac == sim.indexForhonta) {
+                    noveHlF += bodyHl
+                    if (novaPrvniHlF == 0) novaPrvniHlF = bodyHl
+                    novaMaskaHlF = novaMaskaHlF or (1 shl karta.barva.ordinal)
+                } else {
+                    noveHlO += bodyHl
+                }
             }
         }
 
         val novyStych = sim.stych + TahStychuMariase(hrac, "", karta)
         if (novyStych.size < 3) {
             return SimMarias3(
+                variantaPravidel = sim.variantaPravidel,
+                rezimMariase = sim.rezimMariase,
                 indexForhonta = sim.indexForhonta,
                 zavazek = sim.zavazek,
                 trumf = sim.trumf,
+                pomocnaBarva = sim.pomocnaBarva,
                 nasobekFlekHra = sim.nasobekFlekHra,
                 nasobekFlekSedma = sim.nasobekFlekSedma,
                 bodyTalonu = sim.bodyTalonu,
@@ -347,13 +415,16 @@ internal object MariasBotAi {
                 bodyO = sim.bodyO,
                 hlaskyF = noveHlF,
                 hlaskyO = noveHlO,
+                prvniHlaskaF = novaPrvniHlF,
+                maskaHlasekF = novaMaskaHlF,
                 stav9Sedma = sim.stav9Sedma,
                 stav10Sedma = sim.stav10Sedma,
                 jeKonec = false
             )
         }
 
-        val vitez = MariasEngine.urciVitezeStychu(novyStych, sim.trumf, bezTrumfu).indexHrace
+        val viteznyTah = MariasEngine.urciVitezeStychu(novyStych, sim.trumf, bezTrumfu)
+        val vitez = viteznyTah.indexHrace
         val bereForhont = vitez == sim.indexForhonta
         val jeDesaty = sim.cisloStychu >= 10 || noveRuce.all { it.isEmpty() }
         val bodyStychu = novyStych.sumOf { it.karta.hodnota.bodyMariasSedma } + if (jeDesaty) 10 else 0
@@ -361,7 +432,12 @@ internal object MariasBotAi {
         var novy9 = sim.stav9Sedma
         if (!bezTrumfu && sim.cisloStychu == 9) {
             val tahFh = novyStych.firstOrNull { it.indexHrace == sim.indexForhonta }
-            if (tahFh != null && tahFh.karta.hodnota == HodnotaKarty.R7 && tahFh.karta.barva != sim.trumf) {
+            if (sim.variantaPravidel == VariantaPravidel.SVAZOVA) {
+                val pom = sim.pomocnaBarva
+                if (tahFh != null && pom != null && tahFh.karta == Karta(pom, HodnotaKarty.R7)) {
+                    novy9 = if (bereForhont && viteznyTah.karta == tahFh.karta) 1 else -1
+                }
+            } else if (tahFh != null && tahFh.karta.hodnota == HodnotaKarty.R7 && tahFh.karta.barva != sim.trumf) {
                 novy9 = if (bereForhont) 1 else -1
             }
         }
@@ -370,10 +446,13 @@ internal object MariasBotAi {
             val trumf7 = Karta(sim.trumf, HodnotaKarty.R7)
             val tah7 = novyStych.firstOrNull { it.karta == trumf7 }
             if (tah7 != null) {
-                novy10 = if (tah7.indexHrace == sim.indexForhonta) {
-                    if (bereForhont) 1 else -1
-                } else {
-                    if (!bereForhont) 2 else -2
+                val zakazTiche = sim.variantaPravidel == VariantaPravidel.SVAZOVA && sim.zavazek.hlasiSedmu
+                if (!zakazTiche || tah7.indexHrace == sim.indexForhonta) {
+                    novy10 = if (tah7.indexHrace == sim.indexForhonta) {
+                        if (bereForhont) 1 else -1
+                    } else {
+                        if (vitez == tah7.indexHrace) 2 else -2
+                    }
                 }
             }
         }
@@ -383,9 +462,12 @@ internal object MariasBotAi {
         val hotovo = jeDesaty || padlBetl || padlDurch
 
         return SimMarias3(
+            variantaPravidel = sim.variantaPravidel,
+            rezimMariase = sim.rezimMariase,
             indexForhonta = sim.indexForhonta,
             zavazek = sim.zavazek,
             trumf = sim.trumf,
+            pomocnaBarva = sim.pomocnaBarva,
             nasobekFlekHra = sim.nasobekFlekHra,
             nasobekFlekSedma = sim.nasobekFlekSedma,
             bodyTalonu = sim.bodyTalonu,
@@ -399,17 +481,23 @@ internal object MariasBotAi {
             bodyO = sim.bodyO + if (!bereForhont) bodyStychu else 0,
             hlaskyF = noveHlF,
             hlaskyO = noveHlO,
+            prvniHlaskaF = novaPrvniHlF,
+            maskaHlasekF = novaMaskaHlF,
             stav9Sedma = novy9,
             stav10Sedma = novy10,
             jeKonec = hotovo
         )
     }
 
-    /**
-     * Hodnotí stav z pohledu FORHONTA (Forhont maximalizuje, oba Obránci minimalizují).
-     */
     private fun ohodnotSim3ProForhonta(sim: SimMarias3): Int {
         if (sim.jeKonec) {
+            val jednaHlaska = MariasSvazovaPravidla.jedinaHlaskaDoZakladuSta(
+                rezimMariase = sim.rezimMariase,
+                trumf = sim.trumf,
+                hlaskyForhontCelkem = sim.hlaskyF,
+                nahlasenaMaskaForhont = sim.maskaHlasekF,
+                prvniHlaskaForhonta = sim.prvniHlaskaF
+            )
             val jednotky = MariasEngine.spoctiJednotkyForhonta(
                 zavazek = sim.zavazek,
                 trumf = sim.trumf,
@@ -423,10 +511,14 @@ internal object MariasBotAi {
                 hlaskyForhont = sim.hlaskyF,
                 hlaskyObrana = sim.hlaskyO,
                 stav9Sedma = sim.stav9Sedma,
-                stav10Sedma = sim.stav10Sedma
+                stav10Sedma = sim.stav10Sedma,
+                variantaPravidel = sim.variantaPravidel,
+                rezimMariase = sim.rezimMariase,
+                jednaHlaskaDoZakladuSta = jednaHlaska
             )
-            val celkemF = sim.bodyF + if (sim.stychyF > 0) sim.hlaskyF else 0
-            val celkemO = sim.bodyO + sim.bodyTalonu + if (sim.stychyO > 0) sim.hlaskyO else 0
+            val jeSvazova = sim.variantaPravidel == VariantaPravidel.SVAZOVA
+            val celkemF = sim.bodyF + if (jeSvazova || sim.stychyF > 0) sim.hlaskyF else 0
+            val celkemO = sim.bodyO + sim.bodyTalonu + if (jeSvazova || sim.stychyO > 0) sim.hlaskyO else 0
             return jednotky * 150 + (celkemF - celkemO)
         }
 
@@ -576,18 +668,31 @@ internal object MariasBotAi {
             }
         }
 
-        // 2) Pokud bot není forhont, vylosuj 2 karty simulovaného talonu (v trumfové hře nikdy Eso ani 10!)
-        var simBodyTalonu = 0
+        // 2) Ve svazovém režimu má aktér při hlášené Sedmě / Dvou sedmách příslušné sedmy v ruce (ne v talonu)
+        val trumf7 = stav.trumf?.let { Karta(it, HodnotaKarty.R7) }
+        val pomocna7 = stav.pomocnaBarva?.let { Karta(it, HodnotaKarty.R7) }
+        if (stav.variantaPravidel == VariantaPravidel.SVAZOVA && idxBota != fh && stav.zavazek.hlasiSedmu) {
+            val cilRukaFh = if (fh == pA) rukaA else rukaB
+            val maxFh = if (fh == pA) cilA else cilB
+            if (trumf7 != null && cilRukaFh.size < maxFh && volne.remove(trumf7)) {
+                cilRukaFh.add(trumf7)
+            }
+            if (stav.zavazek.hlasiDveSedmy && pomocna7 != null && cilRukaFh.size < maxFh && volne.remove(pomocna7)) {
+                cilRukaFh.add(pomocna7)
+            }
+        }
+
+        // 3) Pokud bot není forhont, vylosuj 2 karty simulovaného talonu (v trumfové hře nikdy Eso ani 10!)
+        val simBodyTalonu: Int
         if (idxBota == fh) {
             simBodyTalonu = stav.talon.sumOf { it.hodnota.bodyMariasSedma }
         } else {
             val talonKarty = ArrayList<Karta>(2)
-            val trumf7 = stav.trumf?.let { Karta(it, HodnotaKarty.R7) }
             val iter = volne.iterator()
             while (iter.hasNext() && talonKarty.size < 2) {
                 val k = iter.next()
                 val zakazanaVTalonu = (!stav.jeBetlNeboDurch && (k.hodnota == HodnotaKarty.ESO || k.hodnota == HodnotaKarty.R10)) ||
-                    (stav.variantaPravidel == VariantaPravidel.SVAZOVA && stav.zavazek.hlasiSedmu && k == trumf7)
+                    (stav.variantaPravidel == VariantaPravidel.SVAZOVA && stav.zavazek.hlasiSedmu && (k == trumf7 || (stav.zavazek.hlasiDveSedmy && k == pomocna7)))
                 if (!zakazanaVTalonu) {
                     talonKarty.add(k)
                     iter.remove()
@@ -599,7 +704,7 @@ internal object MariasBotAi {
             simBodyTalonu = talonKarty.sumOf { it.hodnota.bodyMariasSedma }
         }
 
-        // 3) Rozděl zbylé karty mezi pA a pB s respektem ke zjištěným renonsům (chybejiciBarvyMaska)
+        // 4) Rozděl zbylé karty mezi pA a pB s respektem ke zjištěným renonsům (chybejiciBarvyMaska)
         val maskaA = stav.chybejiciBarvyMaska.getOrElse(pA) { 0 }
         val maskaB = stav.chybejiciBarvyMaska.getOrElse(pB) { 0 }
         volne.sortByDescending { k ->
@@ -631,9 +736,12 @@ internal object MariasBotAi {
         }
 
         return SimMarias3(
+            variantaPravidel = stav.variantaPravidel,
+            rezimMariase = stav.rezimMariase,
             indexForhonta = fh,
             zavazek = stav.zavazek,
             trumf = stav.trumf,
+            pomocnaBarva = stav.pomocnaBarva,
             nasobekFlekHra = stav.nasobekFlekHra,
             nasobekFlekSedma = stav.nasobekFlekSedma,
             bodyTalonu = simBodyTalonu,
@@ -647,6 +755,8 @@ internal object MariasBotAi {
             bodyO = stav.bodyKaretObrana,
             hlaskyF = stav.hlaskyForhont,
             hlaskyO = stav.hlaskyObrana,
+            prvniHlaskaF = stav.prvniHlaskaForhonta,
+            maskaHlasekF = stav.nahlaseneHlaskyMaska.getOrElse(fh) { 0 },
             stav9Sedma = stav.stavDevatehoStychuSedma,
             stav10Sedma = stav.stavPoslednihoStychuSedma,
             jeKonec = false
@@ -759,6 +869,7 @@ internal object MariasBotAi {
         val novyStych = sim.stych + TahStychuMariase(hrac, "", karta)
         if (novyStych.size < 2) {
             return SimLizaciEndgame(
+                variantaPravidel = sim.variantaPravidel,
                 trumf = sim.trumf,
                 ruce = noveRuce,
                 stych = novyStych,
@@ -792,6 +903,7 @@ internal object MariasBotAi {
         }
 
         return SimLizaciEndgame(
+            variantaPravidel = sim.variantaPravidel,
             trumf = sim.trumf,
             ruce = noveRuce,
             stych = emptyList(),
@@ -808,8 +920,9 @@ internal object MariasBotAi {
     }
 
     private fun ohodnotLizaciEndgame(sim: SimLizaciEndgame, idxBota: Int): Int {
-        val c0 = sim.body0 + if (sim.stychy0 > 0) sim.hlasky0 else 0
-        val c1 = sim.body1 + if (sim.stychy1 > 0) sim.hlasky1 else 0
+        val jeSvazova = sim.variantaPravidel == VariantaPravidel.SVAZOVA
+        val c0 = sim.body0 + if (jeSvazova || sim.stychy0 > 0) sim.hlasky0 else 0
+        val c1 = sim.body1 + if (jeSvazova || sim.stychy1 > 0) sim.hlasky1 else 0
         val moje = if (idxBota == 0) c0 else c1
         val souper = if (idxBota == 0) c1 else c0
 
@@ -822,9 +935,10 @@ internal object MariasBotAi {
             if (souper >= 100) skore -= 300
         }
 
+        val vaha7 = if (jeSvazova) 300 else 500
         val bonusSedmyPro0 = when (sim.tichaSedmaStav) {
-            1, -2 -> 500
-            -1, 2 -> -500
+            1, -2 -> vaha7
+            -1, 2 -> -vaha7
             else -> 0
         }
         skore += if (idxBota == 0) bonusSedmyPro0 else -bonusSedmyPro0
@@ -885,7 +999,6 @@ internal object MariasBotAi {
         val trumf = stav.trumf
         val trumfSedma = trumf?.let { Karta(it, HodnotaKarty.R7) }
 
-        // Koncovka Lízacího mariáše bez talonu (posledních 5 štychů): karty soupeře jsou z počítání 100% známé -> přesný Minimax!
         if (stav.lizaciBalicek.isEmpty()) {
             val zname = HashSet<Karta>(32)
             zname.addAll(stav.odehraneKarty)
@@ -903,6 +1016,7 @@ internal object MariasBotAi {
             val h1 = if (fh == 1) stav.hlaskyForhont else stav.hlaskyObrana
 
             val korenSim = SimLizaciEndgame(
+                variantaPravidel = stav.variantaPravidel,
                 trumf = trumf,
                 ruce = ruceSim,
                 stych = stav.aktualniStych,
@@ -931,7 +1045,6 @@ internal object MariasBotAi {
             return MariasEngine.zahrajKartu(stav, idx, nejKarta)
         }
 
-        // První fáze Lízacího mariáše (s talonem): šetři trumfy a bodované karty, ber soupeřovy desítky a esa
         if (stav.aktualniStych.isEmpty()) {
             val bezpecnaHlaska = povolene.firstOrNull {
                 soucastHlasky(ruka, it) && (it.barva == trumf || it.hodnota == HodnotaKarty.SVRSEK)
