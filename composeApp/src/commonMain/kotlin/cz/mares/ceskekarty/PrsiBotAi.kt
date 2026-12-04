@@ -23,6 +23,7 @@ private class SimStavPrsi(
     val naTahu: Int,
     val poradiDohrani: List<Int>,
     val ziviHraci: List<Boolean>,
+    val posledniPraveDohrany: Int,
     val jeKonec: Boolean
 ) {
     val platnaBarva: BarvaKarty
@@ -30,6 +31,8 @@ private class SimStavPrsi(
 }
 
 internal object PrsiBotAi {
+
+    private val CERVENA_SEDMA = Karta(BarvaKarty.CERVENE, HodnotaKarty.R7)
 
     private val VSECHNY_KARTY_32: List<Karta> = buildList(32) {
         for (b in BarvaKarty.entries) {
@@ -50,12 +53,7 @@ internal object PrsiBotAi {
             return ruka.filter { it.hodnota == HodnotaKarty.R7 }
         }
         if (sim.aktivniEsoStoji) {
-            return ruka.filter { k ->
-                k.hodnota == HodnotaKarty.ESO ||
-                    (sim.variantaPravidel == VariantaPravidel.HOSPODSKA &&
-                        k.barva == BarvaKarty.CERVENE &&
-                        k.hodnota == HodnotaKarty.R7)
-            }
+            return ruka.filter { it.hodnota == HodnotaKarty.ESO }
         }
         val barva = sim.platnaBarva
         val hod = sim.vrchniKarta.hodnota
@@ -81,6 +79,7 @@ internal object PrsiBotAi {
                 naTahu = dalsi,
                 poradiDohrani = sim.poradiDohrani,
                 ziviHraci = sim.ziviHraci,
+                posledniPraveDohrany = -1,
                 jeKonec = false
             )
         }
@@ -95,6 +94,14 @@ internal object PrsiBotAi {
             }
         }
         val noveRuce = sim.ruce.mapIndexed { i, r -> if (i == hrac) novaRuka else r }
+        val konecPoLiznuti = sim.poradiDohrani.isNotEmpty() &&
+            !PrsiEngine.maPokracovatDohravani(
+                variantaPravidel = sim.variantaPravidel,
+                pocetHracu = sim.pocetHracu,
+                ruce = noveRuce,
+                poradiDohrani = sim.poradiDohrani,
+                ziviHraci = sim.ziviHraci
+            )
         return SimStavPrsi(
             pocetHracu = sim.pocetHracu,
             variantaPravidel = sim.variantaPravidel,
@@ -108,7 +115,8 @@ internal object PrsiBotAi {
             naTahu = dalsi,
             poradiDohrani = sim.poradiDohrani,
             ziviHraci = sim.ziviHraci,
-            jeKonec = false
+            posledniPraveDohrany = -1,
+            jeKonec = konecPoLiznuti
         )
     }
 
@@ -126,6 +134,100 @@ internal object PrsiBotAi {
         }
         val noveRuce = sim.ruce.mapIndexed { i, r -> if (i == hrac) novaRuka else r }
         val novaZvolenaBarva = if (karta.hodnota == HodnotaKarty.SVRSEK) (barvaSvrskem ?: karta.barva) else null
+
+        val vracenyIdx = sim.posledniPraveDohrany
+        if (sim.variantaPravidel == VariantaPravidel.HOSPODSKA &&
+            vracenyIdx in 0 until sim.pocetHracu &&
+            vracenyIdx in sim.poradiDohrani
+        ) {
+            val pocetZbylychPredTahem = (0 until sim.pocetHracu).count {
+                it !in sim.poradiDohrani && sim.ruce[it].isNotEmpty()
+            }
+            val vraciCervenouSedmou = karta == CERVENA_SEDMA
+            val vraciPrebitimSedmyPoslednimu = pocetZbylychPredTahem <= 1 &&
+                sim.aktivniSedmyPocet > 0 &&
+                karta.hodnota == HodnotaKarty.R7
+
+            if (vraciCervenouSedmou || vraciPrebitimSedmyPoslednimu) {
+                val celkemSedem = if (karta.hodnota == HodnotaKarty.R7) sim.aktivniSedmyPocet + 1 else 1
+                val kolikBere = (celkemSedem * 2).coerceAtLeast(4)
+                var lIdx = sim.lizaciIdx
+                val rukaVraceneho = ArrayList<Karta>(kolikBere)
+                repeat(kolikBere) {
+                    if (lIdx < sim.lizaci.size) {
+                        rukaVraceneho.add(sim.lizaci[lIdx++])
+                    }
+                }
+                val rucePoNavratu = noveRuce.mapIndexed { i, r -> if (i == vracenyIdx) rukaVraceneho else r }
+                val poradiBezVraceneho = sim.poradiDohrani.filterNot { it == vracenyIdx }
+
+                if (novaRuka.isEmpty()) {
+                    val novePoradi = poradiBezVraceneho + hrac
+                    val pokracovat = PrsiEngine.maPokracovatDohravani(
+                        variantaPravidel = sim.variantaPravidel,
+                        pocetHracu = sim.pocetHracu,
+                        ruce = rucePoNavratu,
+                        poradiDohrani = novePoradi,
+                        ziviHraci = sim.ziviHraci
+                    )
+                    val dalsi = dalsiAktivniSim(sim, vracenyIdx, rucePoNavratu, novePoradi)
+                    return SimStavPrsi(
+                        pocetHracu = sim.pocetHracu,
+                        variantaPravidel = sim.variantaPravidel,
+                        ruce = rucePoNavratu,
+                        lizaci = sim.lizaci,
+                        lizaciIdx = lIdx,
+                        vrchniKarta = karta,
+                        zvolenaBarvaSvrskem = null,
+                        aktivniSedmyPocet = 0,
+                        aktivniEsoStoji = false,
+                        naTahu = dalsi,
+                        poradiDohrani = novePoradi,
+                        ziviHraci = sim.ziviHraci,
+                        posledniPraveDohrany = if (pokracovat) hrac else -1,
+                        jeKonec = !pokracovat
+                    )
+                }
+
+                val dalsi = dalsiAktivniSim(sim, vracenyIdx, rucePoNavratu, poradiBezVraceneho)
+                return SimStavPrsi(
+                    pocetHracu = sim.pocetHracu,
+                    variantaPravidel = sim.variantaPravidel,
+                    ruce = rucePoNavratu,
+                    lizaci = sim.lizaci,
+                    lizaciIdx = lIdx,
+                    vrchniKarta = karta,
+                    zvolenaBarvaSvrskem = null,
+                    aktivniSedmyPocet = 0,
+                    aktivniEsoStoji = false,
+                    naTahu = dalsi,
+                    poradiDohrani = poradiBezVraceneho,
+                    ziviHraci = sim.ziviHraci,
+                    posledniPraveDohrany = -1,
+                    jeKonec = false
+                )
+            }
+
+            if (pocetZbylychPredTahem <= 1) {
+                return SimStavPrsi(
+                    pocetHracu = sim.pocetHracu,
+                    variantaPravidel = sim.variantaPravidel,
+                    ruce = noveRuce,
+                    lizaci = sim.lizaci,
+                    lizaciIdx = sim.lizaciIdx,
+                    vrchniKarta = karta,
+                    zvolenaBarvaSvrskem = novaZvolenaBarva,
+                    aktivniSedmyPocet = 0,
+                    aktivniEsoStoji = false,
+                    naTahu = hrac,
+                    poradiDohrani = sim.poradiDohrani,
+                    ziviHraci = sim.ziviHraci,
+                    posledniPraveDohrany = -1,
+                    jeKonec = true
+                )
+            }
+        }
+
         val noveSedmy = if (karta.hodnota == HodnotaKarty.R7) sim.aktivniSedmyPocet + 1 else 0
         val noveEso = karta.hodnota == HodnotaKarty.ESO
 
@@ -138,7 +240,18 @@ internal object PrsiBotAi {
                 poradiDohrani = novePoradi,
                 ziviHraci = sim.ziviHraci
             )
-            if (!pokracovat) {
+            val dalsi = dalsiAktivniSim(sim, hrac, noveRuce, novePoradi)
+            val platnaPoTahu = novaZvolenaBarva ?: karta.barva
+            val cekaReakcePosledniho = !pokracovat &&
+                dalsi != hrac &&
+                PrsiEngine.muzePosledniHracReagovatNaDohraniHospoda(
+                    variantaPravidel = sim.variantaPravidel,
+                    odhozenaKarta = karta,
+                    platnaBarvaPoTahu = platnaPoTahu,
+                    rukaDalsihoHrace = noveRuce[dalsi]
+                )
+
+            if (!pokracovat && !cekaReakcePosledniho) {
                 return SimStavPrsi(
                     pocetHracu = sim.pocetHracu,
                     variantaPravidel = sim.variantaPravidel,
@@ -152,10 +265,11 @@ internal object PrsiBotAi {
                     naTahu = hrac,
                     poradiDohrani = novePoradi,
                     ziviHraci = sim.ziviHraci,
+                    posledniPraveDohrany = -1,
                     jeKonec = true
                 )
             }
-            val dalsi = dalsiAktivniSim(sim, hrac, noveRuce, novePoradi)
+
             return SimStavPrsi(
                 pocetHracu = sim.pocetHracu,
                 variantaPravidel = sim.variantaPravidel,
@@ -165,10 +279,11 @@ internal object PrsiBotAi {
                 vrchniKarta = karta,
                 zvolenaBarvaSvrskem = novaZvolenaBarva,
                 aktivniSedmyPocet = noveSedmy,
-                aktivniEsoStoji = noveEso,
+                aktivniEsoStoji = if (cekaReakcePosledniho) false else noveEso,
                 naTahu = dalsi,
                 poradiDohrani = novePoradi,
                 ziviHraci = sim.ziviHraci,
+                posledniPraveDohrany = if (noveEso) -1 else hrac,
                 jeKonec = false
             )
         }
@@ -187,13 +302,11 @@ internal object PrsiBotAi {
             naTahu = dalsi,
             poradiDohrani = sim.poradiDohrani,
             ziviHraci = sim.ziviHraci,
+            posledniPraveDohrany = -1,
             jeKonec = false
         )
     }
 
-    /**
-     * Spočítá počet nespojených ostrovů v ruce mimo svršky — bot díky tomu neničí mosty stejných hodnot mezi barvami!
-     */
     private fun spoctiOstrovyVRuce(rukaBezSvrsku: List<Karta>): Int {
         val n = rukaBezSvrsku.size
         if (n <= 1) return n
@@ -227,7 +340,7 @@ internal object PrsiBotAi {
     private fun ohodnotSimStav(sim: SimStavPrsi, idxBota: Int, zbyvaHloubka: Int): Int {
         val poradiIdx = sim.poradiDohrani.indexOf(idxBota)
         if (poradiIdx == 0) {
-            return 5000 + zbyvaHloubka * 90
+            return if (sim.jeKonec) 5200 + zbyvaHloubka * 90 else 4400 + zbyvaHloubka * 70
         }
         if (poradiIdx == 1) {
             return if (sim.pocetHracu == 4) 1400 + zbyvaHloubka * 30 else 500 + zbyvaHloubka * 20
@@ -267,7 +380,7 @@ internal object PrsiBotAi {
 
         for (k in bezSvrsku) {
             if (k.hodnota == HodnotaKarty.R7) {
-                skore += if (sim.variantaPravidel == VariantaPravidel.HOSPODSKA && k.barva == BarvaKarty.CERVENE) 54 else 38
+                skore += if (sim.variantaPravidel == VariantaPravidel.HOSPODSKA && k.barva == BarvaKarty.CERVENE) 64 else 40
             } else if (k.hodnota == HodnotaKarty.ESO) {
                 skore += 32
             }
@@ -314,7 +427,9 @@ internal object PrsiBotAi {
                     svrsekPridan = true
                     val zbytek = sim.ruce[hrac].filterNot { it == k }
                     if (zbytek.isEmpty()) {
-                        akce.add(AkceBotaPrsi.ZahratKartu(k, k.barva))
+                        for (b in BarvaKarty.entries) {
+                            akce.add(AkceBotaPrsi.ZahratKartu(k, b))
+                        }
                     } else {
                         for (b in BarvaKarty.entries) {
                             akce.add(AkceBotaPrsi.ZahratKartu(k, b))
@@ -336,7 +451,10 @@ internal object PrsiBotAi {
         idxBota: Int,
         citac: CitacUzluPrsi
     ): Int {
-        if (sim.jeKonec || idxBota in sim.poradiDohrani || hloubka <= 0 || citac.zbyva <= 0) {
+        if (sim.jeKonec || hloubka <= 0 || citac.zbyva <= 0) {
+            return ohodnotSimStav(sim, idxBota, hloubka)
+        }
+        if (idxBota in sim.poradiDohrani && sim.posledniPraveDohrany != idxBota) {
             return ohodnotSimStav(sim, idxBota, hloubka)
         }
         citac.zbyva--
@@ -415,6 +533,7 @@ internal object PrsiBotAi {
             naTahu = stav.naTahu,
             poradiDohrani = stav.poradiDohrani,
             ziviHraci = stav.ziviHraci,
+            posledniPraveDohrany = stav.posledniPraveDohrany,
             jeKonec = stav.jeKonec
         )
     }
@@ -424,13 +543,11 @@ internal object PrsiBotAi {
         val idx = stav.naTahu
         val mojeRuka = stav.ruceHracu[idx]
 
-        // 1) Férový výpočet neviděných karet (nikdy nečte karty soupeřů ani lízací balíček!)
         val zname = HashSet<Karta>(32)
         zname.addAll(mojeRuka)
         zname.addAll(stav.odhazovaciBalicek)
         val nevideneKarty = VSECHNY_KARTY_32.filterNot { it in zname }
 
-        // Počet neviděných karet v jednotlivých barvách (pro bonus vyhladovění barvy)
         val nevideneVBarve = IntArray(BarvaKarty.entries.size)
         for (k in nevideneKarty) {
             if (k.hodnota != HodnotaKarty.SVRSEK) {
@@ -441,7 +558,14 @@ internal object PrsiBotAi {
         val korenoveAkce = ArrayList<AkceBotaPrsi>()
         if (stav.cekaNaVolbuBarvy) {
             for (b in BarvaKarty.entries) {
+                // Pokud bot právě zavírá svrškem v hospodských pravidlech, nevolí zbytečně Červené kvůli Červené sedmě soupeře
+                if (idx in stav.poradiDohrani && stav.variantaPravidel == VariantaPravidel.HOSPODSKA && b == BarvaKarty.CERVENE) {
+                    continue
+                }
                 korenoveAkce.add(AkceBotaPrsi.ZvolitBarvu(b))
+            }
+            if (korenoveAkce.isEmpty()) {
+                korenoveAkce.add(AkceBotaPrsi.ZvolitBarvu(BarvaKarty.KULE))
             }
         } else {
             val povolene = PrsiEngine.zjistiPovoleneKarty(stav, idx)
@@ -454,7 +578,12 @@ internal object PrsiBotAi {
                     if (!svrsekPridan) {
                         svrsekPridan = true
                         if (mojeRuka.size == 1) {
-                            korenoveAkce.add(AkceBotaPrsi.ZahratKartu(k, k.barva))
+                            val bezpecnaBarva = if (stav.variantaPravidel == VariantaPravidel.HOSPODSKA && k.barva == BarvaKarty.CERVENE) {
+                                BarvaKarty.KULE
+                            } else {
+                                k.barva
+                            }
+                            korenoveAkce.add(AkceBotaPrsi.ZahratKartu(k, bezpecnaBarva))
                         } else {
                             for (b in BarvaKarty.entries) {
                                 korenoveAkce.add(AkceBotaPrsi.ZahratKartu(k, b))
@@ -536,6 +665,7 @@ internal object PrsiBotAi {
                             naTahu = d,
                             poradiDohrani = zakladSim.poradiDohrani,
                             ziviHraci = zakladSim.ziviHraci,
+                            posledniPraveDohrany = zakladSim.posledniPraveDohrany,
                             jeKonec = false
                         )
                     }
@@ -564,7 +694,6 @@ internal object PrsiBotAi {
                 is AkceBotaPrsi.ZahratKartu -> akce.barvaSvrskem ?: akce.karta.barva
                 is AkceBotaPrsi.LiznoutNeboStat -> stav.aktualniPlatnaBarva
             }
-            // Bonus za vyhladovění barvy (když je venku minimum karet této barvy nebo na ní soupeř lízal)
             val vyhladoveniBonus = (6 - nevideneVBarve[cilovaBarva.ordinal]).coerceAtLeast(0) * 8.0 +
                 if ((maskaDalsiho and (1 shl cilovaBarva.ordinal)) != 0) 18.0 else 0.0
             val celkem = prumer + vyhladoveniBonus
