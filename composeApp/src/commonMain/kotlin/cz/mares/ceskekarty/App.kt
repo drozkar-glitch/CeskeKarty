@@ -1,8 +1,10 @@
 package cz.mares.ceskekarty
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,9 +31,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +74,31 @@ private enum class ObrazovkaHerny {
 
 @Composable
 fun App() {
-    MaterialTheme {
+    val tmavyMotiv = isSystemInDarkTheme()
+    val barevneSchema = remember(tmavyMotiv) {
+        if (tmavyMotiv) {
+            darkColorScheme(
+                primary = Color(0xFFD4AF37),
+                onPrimary = Color(0xFF072312),
+                secondary = Color(0xFF69F0AE),
+                onSecondary = Color(0xFF04210E),
+                background = Color(0xFF170B04),
+                surface = Color(0xFF082916),
+                onSurface = Color.White
+            )
+        } else {
+            lightColorScheme(
+                primary = Color(0xFFD4AF37),
+                onPrimary = Color(0xFF072312),
+                secondary = Color(0xFF00C853),
+                onSecondary = Color(0xFF04210E),
+                background = Color(0xFF261409),
+                surface = Color(0xFF0B351D),
+                onSurface = Color.White
+            )
+        }
+    }
+    MaterialTheme(colorScheme = barevneSchema) {
         var aktualniObrazovka by remember { mutableStateOf(ObrazovkaHerny.DOMOV) }
         var ulozenaPrezdivka by remember { mutableStateOf(nactiUlozenouPrezdivku()) }
         var ulozenyPinOtisk by remember { mutableStateOf(nactiUlozenyPinOtisk()) }
@@ -131,7 +162,7 @@ fun App() {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF1F1006))
+                .background(barevneSchema.background)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
             when (aktualniObrazovka) {
@@ -410,6 +441,7 @@ private fun DomovskaObrazovka(
     onOtevritPravidla: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val credentialBridge = rememberCredentialBridge()
     var vstupNick by remember { mutableStateOf("") }
     var vstupPin by remember { mutableStateOf("") }
     var stavHlaska by remember { mutableStateOf("") }
@@ -561,6 +593,8 @@ private fun DomovskaObrazovka(
                         scope.launch {
                             when (val vys = OnlineManager.overAUlozPrezdivku(vstupNick, vstupPin)) {
                                 is VysledekRegistraceNicku.Uspech -> {
+                                    val ulozenyNick = nactiUlozenouPrezdivku().ifEmpty { vstupNick.trim() }
+                                    credentialBridge.saveCredentials(ulozenyNick, vstupPin.trim())
                                     silnaHaptika()
                                     jeUspechHlaska = true
                                     stavHlaska = vys.zprava
@@ -582,6 +616,52 @@ private fun DomovskaObrazovka(
                         color = Color(0xFF072312),
                         fontWeight = FontWeight.ExtraBold
                     )
+                }
+
+                if (credentialBridge.isSupported) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            jemnaHaptika()
+                            if (probihaAkce) return@OutlinedButton
+                            probihaAkce = true
+                            stavHlaska = ""
+                            scope.launch {
+                                val nactene = credentialBridge.loadCredentials()
+                                if (nactene != null) {
+                                    val (ulozenyNick, ulozenyPin) = nactene
+                                    vstupNick = ulozenyNick.take(18)
+                                    vstupPin = ulozenyPin.filter { ch -> ch.isDigit() }.take(4)
+                                    when (val vys = OnlineManager.overAUlozPrezdivku(vstupNick, vstupPin)) {
+                                        is VysledekRegistraceNicku.Uspech -> {
+                                            silnaHaptika()
+                                            jeUspechHlaska = true
+                                            stavHlaska = vys.zprava
+                                            onUcetNeboMesecZmenen()
+                                        }
+                                        is VysledekRegistraceNicku.Chyba -> {
+                                            jeUspechHlaska = false
+                                            stavHlaska = vys.zprava
+                                        }
+                                    }
+                                } else {
+                                    jeUspechHlaska = false
+                                    stavHlaska = "Ve správci hesel nebyl vybrán žádný uložený účet."
+                                }
+                                probihaAkce = false
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFFD4AF37)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFFE082))
+                    ) {
+                        Text(
+                            text = "🔑 Vyplnit uložený účet",
+                            color = Color(0xFFFFE082),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         } else {
@@ -762,6 +842,8 @@ private fun DomovskaObrazovka(
                                 scope.launch {
                                     when (val vys = OnlineManager.doplnPinKeStavajiciPrezdivce(vstupPin)) {
                                         is VysledekRegistraceNicku.Uspech -> {
+                                            val ulozenyNick = nactiUlozenouPrezdivku().ifEmpty { ulozenaPrezdivka }
+                                            credentialBridge.saveCredentials(ulozenyNick, vstupPin.trim())
                                             silnaHaptika()
                                             jeUspechHlaska = true
                                             stavHlaska = vys.zprava
@@ -1558,9 +1640,14 @@ private fun CekarnaStoluObrazovka(
         Spacer(modifier = Modifier.height(6.dp))
         StitekPravidelBadge(stul.variantaPravidel)
         Spacer(modifier = Modifier.height(6.dp))
+        val znamyPin = if (stul.jeSoukromy) OnlineManager.ziskejZnamyPinStolu(stul.roomId) else ""
+        val priponaPinu = when {
+            !stul.jeSoukromy -> ""
+            znamyPin.isNotEmpty() -> " • PIN: $znamyPin"
+            else -> " • Soukromý stůl"
+        }
         Text(
-            text = "Čekání na spoluhráče (${stul.hraci.size}/${stul.maxHracu})" +
-                if (stul.jeSoukromy) " • PIN: ${stul.pinKod}" else "",
+            text = "Čekání na spoluhráče (${stul.hraci.size}/${stul.maxHracu})$priponaPinu",
             color = Color(0xFFB9F6CA),
             fontSize = 14.sp,
             textAlign = TextAlign.Center
@@ -1620,57 +1707,77 @@ private fun ZebricekObrazovka(onZpet: () -> Unit) {
     var nacita by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        polozky = OnlineManager.nactiZebricek(includeZeroScores = false)
+        polozky = OnlineManager.nactiZebricek(includeZeroScores = false, limitTop = 50)
         nacita = false
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
-        ZahlaviPodobrazovky("Nejbohatší hráči", onZpet)
+        ZahlaviPodobrazovky("Nejbohatší hráči (TOP 50)", onZpet)
 
         if (nacita) {
             Text("Načítám online pořadí měšců…", color = Color(0xFFB9F6CA), fontSize = 14.sp)
         } else if (polozky.isEmpty()) {
             Text("Žebříček je zatím prázdný — založ si účet a odehraj první partii!", color = Color(0xFFB9F6CA), fontSize = 14.sp)
         } else {
-            for (z in polozky) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (z.jeLokalniHrac) Color(0xE6185732) else Color(0xD9082916))
-                        .border(
-                            width = if (z.jeLokalniHrac) 1.6.dp else 1.dp,
-                            color = if (z.jeLokalniHrac) Color(0xFFFFD54F) else Color(0x44D4AF37),
-                            shape = RoundedCornerShape(10.dp)
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                itemsIndexed(
+                    items = polozky,
+                    key = { _, z -> "${z.poradi}_${z.prezdivka}" }
+                ) { index, z ->
+                    if (index > 0 && z.poradi > polozky[index - 1].poradi + 1) {
+                        Text(
+                            text = "• • • Tvé umístění v žebříčku • • •",
+                            color = Color(0xFFFFE082),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp)
                         )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "${z.poradi}. ${z.prezdivka}",
-                        color = if (z.jeLokalniHrac) Color(0xFFFFD54F) else Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    }
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp)
-                    )
-                    Text(
-                        text = formatujTereziany(z.tereziany),
-                        color = Color(0xFF69F0AE),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (z.jeLokalniHrac) Color(0xE6185732) else Color(0xD9082916))
+                            .border(
+                                width = if (z.jeLokalniHrac) 1.6.dp else 1.dp,
+                                color = if (z.jeLokalniHrac) Color(0xFFFFD54F) else Color(0x44D4AF37),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${z.poradi}. ${z.prezdivka}",
+                            color = if (z.jeLokalniHrac) Color(0xFFFFD54F) else Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        )
+                        Text(
+                            text = formatujTereziany(z.tereziany),
+                            color = Color(0xFF69F0AE),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -1714,7 +1821,7 @@ private fun PravidlaObrazovka(
         )
         BlokPravidel(
             nadpis = "Prší — Hospodská vs. Svazová pravidla",
-            text = "Přikládá se stejná barva nebo hodnota. Sedmička nutí dalšího líznout 2 karty (lze přebíjet další sedmičkou na 4, 6 či 8 karet), eso zastavuje na 1 kolo a svršek mění barvu.\n• Svazová (klasická) pravidla: Aktivní stojící eso lze přebít výhradně dalším esem.\n• Hospodská pravidla: Aktivní stojící eso lze přebít nejen dalším esem, ale také Červenou sedmou, která přebije stání a rovnou pošle dalšímu hráči líznutí 2 karet."
+            text = "Přikládá se stejná barva nebo hodnota. Sedmička nutí dalšího líznout 2 karty (lze přebíjet další sedmičkou na 4, 6 či 8 karet), aktivní stojící eso lze přebít pouze dalším esem a svršek mění barvu.\n• Svazová (klasická) pravidla: Partie končí okamžitě dohráním prvního hráče a první otočená karta při rozdání nemá trestný účinek.\n• Hospodská pravidla: Úvodní otočená sedmička či eso platí hned na prvního hráče, ve 3 a 4 hráčích se dohrává o pořadí a právě dohraného soupeře lze v následujícím tahu vrátit zpět do hry Červenou sedmou (nebo přebitím jeho zavírací sedmy)."
         )
         BlokPravidel(
             nadpis = "Měna tereziány a obnova účtu přes PIN",

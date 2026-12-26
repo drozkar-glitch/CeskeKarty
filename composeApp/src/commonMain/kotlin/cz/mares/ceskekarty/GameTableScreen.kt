@@ -340,6 +340,9 @@ fun GameTableScreen(
 
     val jeOnlineRezim = pocatecniOnlineStul != null
     var onlineStul by remember { mutableStateOf(pocatecniOnlineStul) }
+    var nejvyssiZpracovanaVerze by remember { mutableStateOf(pocatecniOnlineStul?.verzeStavu ?: 0) }
+    var nejvyssiZpracovaneRozdani by remember { mutableStateOf(pocatecniOnlineStul?.cisloRozdani ?: 1) }
+    var pocetBeznicichOdeslani by remember { mutableStateOf(0) }
     var tikSekundyMs by remember { mutableStateOf(ziskejAktualniCasMs()) }
     var potvrditOdchod by remember { mutableStateOf(false) }
     var aktualniMesecTerezianu by remember { mutableStateOf(nactiLokalniTereziany()) }
@@ -644,14 +647,35 @@ fun GameTableScreen(
                 onVratitDoCekarny(cerstvy)
                 break
             }
-            val zmenaStavu = cerstvy.verzeStavu != onlineStul?.verzeStavu ||
-                cerstvy.serializovanyStavHry != onlineStul?.serializovanyStavHry ||
-                cerstvy.cisloRozdani != onlineStul?.cisloRozdani ||
-                cerstvy.hraci != onlineStul?.hraci
-            onlineStul = cerstvy
+            val lokalniVybiraBarvuSvrskem = aktivniTypHry == TypHry.PRSI &&
+                stavPrsi?.cekaNaVolbuBarvy == true &&
+                stavPrsi?.naTahu == lokalniIndex
+            val jeNovejsiZeServeru = cerstvy.cisloRozdani > nejvyssiZpracovaneRozdani ||
+                (cerstvy.cisloRozdani == nejvyssiZpracovaneRozdani && cerstvy.verzeStavu > nejvyssiZpracovanaVerze)
+            val prijmoutHerniStav = jeNovejsiZeServeru &&
+                pocetBeznicichOdeslani == 0 &&
+                !lokalniVybiraBarvuSvrskem
 
-            if (zmenaStavu && cerstvy.serializovanyStavHry.isNotBlank()) {
-                aplikujSerializovanyStavStolu(cerstvy)
+            if (prijmoutHerniStav) {
+                nejvyssiZpracovanaVerze = cerstvy.verzeStavu
+                nejvyssiZpracovaneRozdani = cerstvy.cisloRozdani
+                onlineStul = cerstvy
+                if (cerstvy.serializovanyStavHry.isNotBlank()) {
+                    aplikujSerializovanyStavStolu(cerstvy)
+                }
+            } else {
+                val dosavadni = onlineStul
+                onlineStul = if (dosavadni != null) {
+                    dosavadni.copy(
+                        stavMistnosti = cerstvy.stavMistnosti,
+                        hraci = cerstvy.hraci,
+                        ukoncenoKym = cerstvy.ukoncenoKym,
+                        tepyHracu = cerstvy.tepyHracu,
+                        zacatekTahuMs = max(dosavadni.zacatekTahuMs, cerstvy.zacatekTahuMs)
+                    )
+                } else {
+                    cerstvy
+                }
             }
 
             if (cerstvy.stavMistnosti == StavMistnosti.HRAJE_SE) {
@@ -691,6 +715,8 @@ fun GameTableScreen(
                             if (vinik.deviceId != mojeDeviceId) {
                                 val seZaskokem = OnlineManager.nahradNepritomnehoHraceBotemUStolu(cerstvy, vinik.deviceId)
                                 if (seZaskokem != null) {
+                                    nejvyssiZpracovanaVerze = max(nejvyssiZpracovanaVerze, seZaskokem.verzeStavu)
+                                    nejvyssiZpracovaneRozdani = max(nejvyssiZpracovaneRozdani, seZaskokem.cisloRozdani)
                                     onlineStul = seZaskokem
                                     aplikujSerializovanyStavStolu(seZaskokem)
                                 }
@@ -711,6 +737,20 @@ fun GameTableScreen(
         TypHry.PRSI -> stavPrsi?.cisloTahu ?: 0
         TypHry.SEDMA -> stavSedma?.cisloTahu ?: 0
         TypHry.MARIAS -> stavMarias?.cisloTahu ?: 0
+    }
+
+    suspend fun odesliTahOnlineBezpecne(st: OnlineStul, novyRetezec: String) {
+        pocetBeznicichOdeslani++
+        try {
+            val aktualizovany = OnlineManager.odesliTahHry(st, novyRetezec)
+            if (aktualizovany != null) {
+                nejvyssiZpracovanaVerze = max(nejvyssiZpracovanaVerze, aktualizovany.verzeStavu)
+                nejvyssiZpracovaneRozdani = max(nejvyssiZpracovaneRozdani, aktualizovany.cisloRozdani)
+                onlineStul = aktualizovany
+            }
+        } finally {
+            pocetBeznicichOdeslani = (pocetBeznicichOdeslani - 1).coerceAtLeast(0)
+        }
     }
 
     LaunchedEffect(
@@ -777,7 +817,7 @@ fun GameTableScreen(
                     stavPrsi = novy
                     if (jeOnlineRezim) {
                         onlineStul?.let { st ->
-                            OnlineManager.odesliTahHry(st, novy.doKompaktnihoRetezce())?.let { onlineStul = it }
+                            odesliTahOnlineBezpecne(st, novy.doKompaktnihoRetezce())
                         }
                     }
                 }
@@ -791,7 +831,7 @@ fun GameTableScreen(
                     stavSedma = novy
                     if (jeOnlineRezim) {
                         onlineStul?.let { st ->
-                            OnlineManager.odesliTahHry(st, novy.doKompaktnihoRetezce())?.let { onlineStul = it }
+                            odesliTahOnlineBezpecne(st, novy.doKompaktnihoRetezce())
                         }
                     }
                 }
@@ -811,7 +851,7 @@ fun GameTableScreen(
                     stavMarias = novy
                     if (jeOnlineRezim) {
                         onlineStul?.let { st ->
-                            OnlineManager.odesliTahHry(st, novy.doKompaktnihoRetezce())?.let { onlineStul = it }
+                            odesliTahOnlineBezpecne(st, novy.doKompaktnihoRetezce())
                         }
                     }
                 }
@@ -822,10 +862,7 @@ fun GameTableScreen(
     fun publikujZmenuOnline(novyRetezec: String) {
         val stul = onlineStul ?: return
         scope.launch {
-            val aktualizovany = OnlineManager.odesliTahHry(stul, novyRetezec)
-            if (aktualizovany != null) {
-                onlineStul = aktualizovany
-            }
+            odesliTahOnlineBezpecne(stul, novyRetezec)
         }
     }
 
@@ -1228,6 +1265,8 @@ fun GameTableScreen(
                                     aktualizovaniHraci = aktualizovaniHraci
                                 )
                                 if (novyStul != null) {
+                                    nejvyssiZpracovanaVerze = max(nejvyssiZpracovanaVerze, novyStul.verzeStavu)
+                                    nejvyssiZpracovaneRozdani = max(nejvyssiZpracovaneRozdani, novyStul.cisloRozdani)
                                     onlineStul = novyStul
                                     aplikujSerializovanyStavStolu(novyStul)
                                 }

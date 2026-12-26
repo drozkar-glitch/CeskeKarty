@@ -826,13 +826,17 @@ internal fun SpodniRukaHrace(
             aktivniVyberKarty = hrajeTah
             svitiRamecekRuky = hrajeTah || vybiraBarvu
             val pocetAktivnichSedem = s?.aktivniSedmyPocet ?: 0
+            val muzeVratitCervenou7 = s != null &&
+                s.variantaPravidel == VariantaPravidel.HOSPODSKA &&
+                s.posledniPraveDohrany in s.poradiDohrani &&
+                Karta(BarvaKarty.CERVENE, HodnotaKarty.R7) in hratelneKarty
             stavovaNapoveda = when {
                 vybiraBarvu -> "Vynesl jsi svrška — zvol novou barvu!"
                 !hrajeTah -> "Čekání na tah soupeře…"
+                muzeVratitCervenou7 ->
+                    "Můžeš vrátit soupeře zpět do hry Červenou sedmou!"
                 pocetAktivnichSedem > 0 ->
                     "Přebij sedmičkou, nebo lízni ${sklonujKartyAkuzativ(pocetAktivnichSedem * 2)}"
-                s?.aktivniEsoStoji == true && s.variantaPravidel == VariantaPravidel.HOSPODSKA ->
-                    "Přebij esem či Červenou 7, nebo stůj 1 kolo"
                 s?.aktivniEsoStoji == true ->
                     "Aktivní eso — přebij esem, nebo stůj 1 kolo"
                 hratelneKarty.isEmpty() -> "Nemáš kartu — klepni na balíček pro líznutí"

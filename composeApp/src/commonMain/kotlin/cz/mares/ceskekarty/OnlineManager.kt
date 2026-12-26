@@ -314,6 +314,94 @@ object OnlineManager {
 
     private var posunCasuServeruMs: Long = 0L
     private var posledniSynchronizaceCasuMs: Long = 0L
+    private val znamePinyStolu = HashMap<String, String>()
+
+    fun zapamatujPinStolu(roomId: String, cistyPin: String) {
+        val pin = cistyPin.trim()
+        if (roomId.isNotBlank() && pin.isNotEmpty()) {
+            znamePinyStolu[roomId] = pin
+        } else if (roomId.isNotBlank()) {
+            znamePinyStolu.remove(roomId)
+        }
+    }
+
+    fun ziskejZnamyPinStolu(roomId: String): String {
+        return znamePinyStolu[roomId].orEmpty()
+    }
+
+    private fun vypoctiOtiskPinuStolu(roomId: String, cistyPin: String): String {
+        val pin = cistyPin.trim()
+        if (pin.isEmpty()) return ""
+        return "h:" + vypoctiSha256Hex("ck_room_pin_v1:$roomId:$pin").take(24)
+    }
+
+    private fun overPinSoukromehoStolu(roomId: String, ulozenyPin: String, zadanyPin: String): Boolean {
+        if (ulozenyPin.isEmpty()) return true
+        val cistyZadany = zadanyPin.trim()
+        if (cistyZadany.isEmpty()) return false
+        return if (ulozenyPin.startsWith("h:")) {
+            ulozenyPin == vypoctiOtiskPinuStolu(roomId, cistyZadany)
+        } else {
+            ulozenyPin == cistyZadany
+        }
+    }
+
+    private fun zakodujBase64Bajty(data: ByteArray): String {
+        if (data.isEmpty()) return ""
+        val abeceda = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        val sb = StringBuilder(((data.size + 2) / 3) * 4)
+        var i = 0
+        while (i < data.size) {
+            val b0 = data[i].toInt() and 0xFF
+            val b1 = if (i + 1 < data.size) data[i + 1].toInt() and 0xFF else 0
+            val b2 = if (i + 2 < data.size) data[i + 2].toInt() and 0xFF else 0
+            val zb = data.size - i
+            val trojice = (b0 shl 16) or (b1 shl 8) or b2
+            sb.append(abeceda[(trojice ushr 18) and 0x3F])
+            sb.append(abeceda[(trojice ushr 12) and 0x3F])
+            sb.append(if (zb >= 2) abeceda[(trojice ushr 6) and 0x3F] else '=')
+            sb.append(if (zb >= 3) abeceda[trojice and 0x3F] else '=')
+            i += 3
+        }
+        return sb.toString()
+    }
+
+    private fun odvodKlicStoluBajty(roomId: String): ByteArray {
+        val hex = vypoctiSha256Hex("ck_room_state_v1:$roomId")
+        val klic = ByteArray(32)
+        for (i in 0 until 32) {
+            val hi = hex[i * 2].digitToIntOrNull(16) ?: 0
+            val lo = hex[i * 2 + 1].digitToIntOrNull(16) ?: 0
+            klic[i] = ((hi shl 4) or lo).toByte()
+        }
+        return klic
+    }
+
+    internal fun zakodujStavProServer(roomId: String, cistyStav: String): String {
+        if (cistyStav.isEmpty()) return ""
+        if (cistyStav.startsWith("enc1:")) return cistyStav
+        val klic = odvodKlicStoluBajty(roomId)
+        val zdroj = cistyStav.encodeToByteArray()
+        val maskovano = ByteArray(zdroj.size)
+        for (i in zdroj.indices) {
+            maskovano[i] = (zdroj[i].toInt() xor klic[i % klic.size].toInt()).toByte()
+        }
+        return "enc1:" + zakodujBase64Bajty(maskovano)
+    }
+
+    internal fun dekodujStavZeServeru(roomId: String, surovyStav: String): String {
+        if (surovyStav.isEmpty() || !surovyStav.startsWith("enc1:")) return surovyStav
+        return runCatching {
+            val b64 = surovyStav.removePrefix("enc1:")
+            val maskovano = dekodujBase64Bloky(arrayOf(b64))
+            val klic = odvodKlicStoluBajty(roomId)
+            val ciste = ByteArray(maskovano.size)
+            for (i in maskovano.indices) {
+                ciste[i] = (maskovano[i].toInt() xor klic[i % klic.size].toInt()).toByte()
+            }
+            ciste.decodeToString()
+        }.getOrDefault(surovyStav)
+    }
 
     private fun klicUctuProNick(prezdivka: String): String {
         return urlKodujKomponentu(prezdivka.trim().lowercase())
@@ -730,7 +818,10 @@ object OnlineManager {
         return Result.success(DOROVNANI_PODPORY_TEREZIANY)
     }
 
-    suspend fun nactiZebricek(includeZeroScores: Boolean = false): List<ZaznamZebricku> {
+    suspend fun nactiZebricek(
+        includeZeroScores: Boolean = false,
+        limitTop: Int = 50
+    ): List<ZaznamZebricku> {
         val url = "$FIREBASE_DB_ZAKLAD/high_scores/$ZEBRICEK_GAME_ID.json"
         val odpoved = dotazSOpakovanim("GET", url, pokusy = 2)
         if (!odpoved.uspesne || odpoved.telo.isBlank() || odpoved.telo.trim() == "null") {
@@ -753,14 +844,21 @@ object OnlineManager {
         }
 
         val serazene = nactene.sortedByDescending { it.second }
-        return serazene.mapIndexed { index, (nick, skore) ->
+        val vsechny = serazene.mapIndexed { index, (nick, skore) ->
             ZaznamZebricku(
                 poradi = index + 1,
                 prezdivka = nick,
                 tereziany = skore,
-                jeLokalniHrac = nick.equals(mujNick, ignoreCase = true)
+                jeLokalniHrac = mujNick.isNotBlank() && nick.equals(mujNick, ignoreCase = true)
             )
         }
+        val bezpecnyLimit = limitTop.coerceAtLeast(1)
+        val topSeznam = vsechny.take(bezpecnyLimit)
+        if (mujNick.isBlank() || topSeznam.any { it.jeLokalniHrac }) {
+            return topSeznam
+        }
+        val mujZaznam = vsechny.firstOrNull { it.jeLokalniHrac }
+        return if (mujZaznam != null) topSeznam + mujZaznam else topSeznam
     }
 
     internal fun serializujSeznamHracu(hraci: List<HracUStolu>): String {
@@ -858,7 +956,7 @@ object OnlineManager {
             hostDeviceId = r.text("host", hraci.first().deviceId),
             stavMistnosti = stavMistnosti,
             hraci = hraci,
-            serializovanyStavHry = obj.retezec("state", ""),
+            serializovanyStavHry = dekodujStavZeServeru(roomId, obj.retezec("state", "")),
             verzeStavu = obj.cisloInt("version", 0),
             zacatekTahuMs = obj.cisloLong("turnStartedAt", r.text("vyt").toLongOrNull() ?: 0L),
             vytvorenoMs = r.text("vyt").toLongOrNull() ?: 0L,
@@ -963,13 +1061,16 @@ object OnlineManager {
         val seznamHracu = predvyplneniHraci ?: listOf(HracUStolu(mojeId, mujNick, mojeTereziany))
         val prvniZivyHost = seznamHracu.firstOrNull { !jeBotDeviceId(it.deviceId) }?.deviceId
             ?: seznamHracu.first().deviceId
+        val cistyPin = pinKod.trim()
+        zapamatujPinStolu(roomId, cistyPin)
+        val ulozenyPinProMeta = if (cistyPin.isNotEmpty()) vypoctiOtiskPinuStolu(roomId, cistyPin) else ""
 
         val stul = OnlineStul(
             roomId = roomId,
             nazevStolu = nazevStolu.ifBlank { vychoziNazev },
             typHry = typHry,
             maxHracu = efektivniPocetHracu,
-            pinKod = pinKod.trim(),
+            pinKod = ulozenyPinProMeta,
             hostDeviceId = prvniZivyHost,
             stavMistnosti = StavMistnosti.CEKANI,
             hraci = seznamHracu,
@@ -1019,8 +1120,11 @@ object OnlineManager {
         if (aktualni.hraci.size >= aktualni.maxHracu) {
             return Result.failure(Exception("Stůl je již plně obsazen."))
         }
-        if (aktualni.jeSoukromy && aktualni.pinKod != zadanyPin.trim()) {
+        if (aktualni.jeSoukromy && !overPinSoukromehoStolu(roomId, aktualni.pinKod, zadanyPin)) {
             return Result.failure(Exception("Nesprávný PIN soukromého stolu."))
+        }
+        if (aktualni.jeSoukromy) {
+            zapamatujPinStolu(roomId, zadanyPin)
         }
 
         val mujNick = nactiUlozenouPrezdivku().ifBlank { "Hráč" }
@@ -1088,6 +1192,7 @@ object OnlineManager {
         if (workerRes.uspesne) {
             val dealRes = provedSitovyDotaz("GET", "$FIREBASE_DB_ZAKLAD/card_rooms/$roomId/deal.json")
             if (dealRes.uspesne && dealRes.telo.isNotBlank() && dealRes.telo.trim() != "null") {
+                provedSitovyDotaz("DELETE", "$FIREBASE_DB_ZAKLAD/card_rooms/$roomId/deal.json")
                 val dealObj = parsujJsonText(dealRes.telo) as? JsonPrvek.Objekt
                 val handsObj = dealObj?.pole("hands") as? JsonPrvek.Objekt
                 if (dealObj != null && handsObj != null) {
@@ -1153,7 +1258,8 @@ object OnlineManager {
             soucetBoduHracu = noveSouctyBodu
         )
         val meta = serializujMetaStolu(novyStul)
-        val patch = """{"meta":${jsonEscape(meta)},"state":${jsonEscape(stavRetezec)},"version":${novyStul.verzeStavu},"turnStartedAt":$nyni,"statusOverride":"HRAJE_SE"}"""
+        val kodovanyStav = zakodujStavProServer(stul.roomId, stavRetezec)
+        val patch = """{"meta":${jsonEscape(meta)},"state":${jsonEscape(kodovanyStav)},"version":${novyStul.verzeStavu},"turnStartedAt":$nyni,"statusOverride":"HRAJE_SE"}"""
         val res = dotazSOpakovanim("PATCH", "$FIREBASE_DB_ZAKLAD/card_rooms/${stul.roomId}.json", patch)
         return if (res.uspesne) novyStul else null
     }
@@ -1164,7 +1270,8 @@ object OnlineManager {
     ): OnlineStul? {
         val nyni = ziskejAktualniCasMs()
         val novaVerze = stul.verzeStavu + 1
-        val patch = """{"state":${jsonEscape(novySerializovanyStav)},"version":$novaVerze,"turnStartedAt":$nyni}"""
+        val kodovanyStav = zakodujStavProServer(stul.roomId, novySerializovanyStav)
+        val patch = """{"state":${jsonEscape(kodovanyStav)},"version":$novaVerze,"turnStartedAt":$nyni}"""
         val odpoved = dotazSOpakovanim(
             metoda = "PATCH",
             url = "$FIREBASE_DB_ZAKLAD/card_rooms/${stul.roomId}.json",
@@ -1256,7 +1363,8 @@ object OnlineManager {
             ukoncenoKym = ""
         )
         val meta = serializujMetaStolu(upraveny)
-        val patch = """{"meta":${jsonEscape(meta)},"state":${jsonEscape(novyStavHry)},"version":${upraveny.verzeStavu},"turnStartedAt":$nyni,"statusOverride":"HRAJE_SE"}"""
+        val kodovanyStav = zakodujStavProServer(stul.roomId, novyStavHry)
+        val patch = """{"meta":${jsonEscape(meta)},"state":${jsonEscape(kodovanyStav)},"version":${upraveny.verzeStavu},"turnStartedAt":$nyni,"statusOverride":"HRAJE_SE"}"""
         val res = dotazSOpakovanim("PATCH", "$FIREBASE_DB_ZAKLAD/card_rooms/${stul.roomId}.json", patch, pokusy = 2)
         return if (res.uspesne) upraveny else null
     }

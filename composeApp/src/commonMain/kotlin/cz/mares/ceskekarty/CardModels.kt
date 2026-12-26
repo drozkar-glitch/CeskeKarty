@@ -12,7 +12,7 @@ enum class VariantaPravidel(
         kod = "HOSPODSKA",
         kratkyNazev = "Hospodská",
         stitekUStolu = "HOSPODSKÁ",
-        popisVyberu = "Sedma: spálená i ze 4 v ruce + natahování štychu • Mariáš: povolena falešná 7 (blaf) • Prší: červená 7 přebíjí i eso."
+        popisVyberu = "Sedma: spálená i ze 4 v ruce + natahování štychu • Mariáš: povolena falešná 7 (blaf) • Prší: červená 7 vrací do hry + dohrávání."
     ),
     SVAZOVA(
         kod = "SVAZOVA",

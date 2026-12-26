@@ -141,6 +141,18 @@ object HospodaZvuk {
             pleskniKartou()
         }
 
+        val vracenyHracIdx = predchozi.posledniPraveDohrany
+        val vratilHraceDoHry = vracenyHracIdx in 0 until novy.pocetHracu &&
+            vracenyHracIdx in predchozi.poradiDohrani &&
+            vracenyHracIdx !in novy.poradiDohrani &&
+            novy.ruceHracu.getOrNull(vracenyHracIdx)?.isNotEmpty() == true
+
+        if (vratilHraceDoHry && !novy.jeKonec) {
+            silnaHaptika()
+            prehrajKlipNeboTts("p_cervena7", "Červená sedma vrací do hry, lízni si dvě!", mluvciJmeno, mluvciIdx, jeDulezita = true)
+            return
+        }
+
         if (!predchozi.jeKonec && novy.jeKonec) {
             silnaHaptika()
             cinkniVyuctovani()
@@ -167,10 +179,8 @@ object HospodaZvuk {
 
         if (novy.aktivniSedmyPocet > predchozi.aktivniSedmyPocet) {
             val karet = novy.aktivniSedmyPocet * 2
-            if (karet >= 4 || predchozi.aktivniEsoStoji) silnaHaptika()
+            if (karet >= 4) silnaHaptika()
             when {
-                predchozi.aktivniEsoStoji && karet == 2 ->
-                    prehrajKlipNeboTts("p_cervena7", "Červená sedma vrací do hry, lízni si dvě!", mluvciJmeno, mluvciIdx)
                 karet == 2 ->
                     prehrajKlipNeboTts("p_ber2", "Sedmička, lízni si dvě!", mluvciJmeno, mluvciIdx)
                 karet == 4 ->
