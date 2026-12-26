@@ -684,7 +684,7 @@ jobs:
               bg = Image.new("RGBA", (1024, 1024), bg_rgb + (255,))
               return Image.alpha_composite(bg, rgba).convert("RGB")
           ANDR_NS = "{http://schemas.android.com/apk/res/android}"
-          res_roots = [d for d in ["composeApp/src/androidMain/res", "app/src/main/res"] if os.path.isdir(d)]
+          res_roots = [d for d in ["androidApp/src/main/res", "composeApp/src/androidMain/res", "app/src/main/res"] if os.path.isdir(d)]
           color_map = {}
           for rroot in res_roots:
               for vxml in glob.glob(os.path.join(rroot, "values*", "*.xml")):
@@ -901,7 +901,7 @@ jobs:
               return None
           base = None
           gradle_icon = os.path.join(icon_dir, "app-icon-1024.png")
-          for hi_cand in ["composeApp/src/androidMain/ic_launcher-playstore.png", "app/src/main/ic_launcher-playstore.png", gradle_icon]:
+          for hi_cand in ["androidApp/src/main/ic_launcher-playstore.png", "composeApp/src/androidMain/ic_launcher-playstore.png", "app/src/main/ic_launcher-playstore.png", gradle_icon]:
               if os.path.isfile(hi_cand) and os.path.getsize(hi_cand) > 1000:
                   try:
                       cand_im = flatten_icon(Image.open(hi_cand))
@@ -1273,4 +1273,4 @@ jobs:
         with:
           name: ${{ env.APP_NAME }}-iOS-IPA
           path: build/ios/ipa/*.ipa
-# Sync: 2026-12-26T03:46:15.304Z
+# Sync: 2026-12-26T11:46:49.635Z
