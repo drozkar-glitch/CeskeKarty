@@ -1028,7 +1028,7 @@ object SedmaEngine {
             if (stav.prozatimBereHrac == idx) {
                 return pustStych(stav, idx)
             }
-            val povolene = zjistiPovoleneKarty(stav, idx)
+            val povolene = zjistiPovoleneKarty(stav, idx).toList()
             val bodyStychu = stav.aktualniStych.sumOf { it.karta.hodnota.bodyMariasSedma }
             return if (bodyStychu >= 10 && povolene.isNotEmpty() && nahoda.nextInt(100) < 65) {
                 zahrajKartu(stav, idx, povolene[nahoda.nextInt(povolene.size)])

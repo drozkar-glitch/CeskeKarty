@@ -578,7 +578,7 @@ internal object PrsiBotAi {
             return PrsiEngine.potvrdVolbuBarvySvrskem(stav, zvolena)
         }
 
-        val povolene = PrsiEngine.zjistiPovoleneKarty(stav, idx)
+        val povolene = PrsiEngine.zjistiPovoleneKarty(stav, idx).toList()
         if (povolene.isEmpty()) {
             return PrsiEngine.lizniNeboStuj(stav, idx)
         }
