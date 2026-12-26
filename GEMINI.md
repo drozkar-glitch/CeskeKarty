@@ -13,6 +13,7 @@
   - Přepínání mezi **Hospodskými** a **Svazovými (soutěžními)** pravidly u offline tréninku, živých online stolů i denních turnajů.
   - Virtuální bezplatná herní měna **tereziány** (startovní měšec 1000 tereziánů, denní odměna +100 tereziánů dle pražského času, Císařská podpora dorovnání na 200 tereziánů, kauce rozehraného rozdání, synchronizace a obnova účtu přes přezdívku + 4místný PIN, trvalé smazání účtu přímo v aplikaci dle Apple Guideline 5.1.1(v)).
   - **Denní večerní turnaje s pavoukem** (19:00 Prší, 20:00 Sedma, 20:30 Volený Mariáš) s automatickým doplněním volných míst turnajovými boty + rychlý offline pohár.
+  - **Tři obtížnosti a osobnosti AI botů:** V offline tréninku i tréninkovém poháru volba **🌱 Lehká (Učedník — výhra 35 %, prohra 50 %)**, **🍺 Střední (Karbaník — výhra 70 %, prohra 75 %)** a **👑 Těžká (Mistr — výhra 115 %, prohra 100 %)** + 3 povahy jednotlivých botů (*Odvážný střelec, Rozvážný taktik, Opatrný obránce*).
   - **Hospodské zvukové hlášky** (offline IMA ADPCM klipy dekódované do PCM16 + český TTS fallback a syntetizované zvuky karet na plátně).
 
 ---
@@ -58,6 +59,9 @@ Projekt využívá čistou dvoumodulovou architekturu **Stavitel Aplikací — V
 4. **Android Správce hesel a systémový motiv:**
    - Přidán `CredentialBridge` (`CredentialManager 1.6.0` na Androidu, čistý stub na iOS) pro uložení a vyplnění přezdívky + 4místného PINu po klepnutí na `🔑 Vyplnit uložený účet`.
    - `App.kt` napojen na `isSystemInDarkTheme()` se zachováním tradičního zeleného karetního plátna.
+5. **Tři úrovně obtížnosti botů, osobnosti a odstupňované odměny v tereziánech:**
+   - Přidán enum `ObtiznostBota` (`LEHKA` 35 % / 50 %, `STREDNI` 70 % / 75 %, `TEZKA` 115 % / 100 %) s přepínačem v Tréninku (`App.kt`) i Tréninkovém poháru (`TournamentBracketScreen.kt`), uložením volby v `KartyPlatform.kt`, štítkem u stolu a přepočtem odměn i kaucí v `GameTableScreen.kt` (online turnajoví boti hrají vždy na úrovni `TEZKA`).
+   - Přidány povahy 9 botů (`PovahaBota` v `TournamentModels.kt`) a posílena úroveň `TEZKA` (Mistr): v Mariáši (`MariasBotAi.kt`, `MariasVariantyEngine.kt`) hospodský blaf, flekování až do `Tutti / Boty / Kalhoty`, souhra a mazání obrany + dopočet koncovky už od 6. štychu; v Prší (`PrsiBotAi.kt`) 28 Monte Carlo světů a hloubka až 7 tahů; v Sedmě (`SedmaEngine.kt`) 32 světů ve čtyřhře a odstupňování Učedníka a Karbaníka.
 
 ---
 

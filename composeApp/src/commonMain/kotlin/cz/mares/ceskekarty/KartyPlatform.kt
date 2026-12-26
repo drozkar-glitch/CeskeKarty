@@ -254,6 +254,7 @@ private const val KLIC_AKTIVNI_KAUCE = "ck_active_escrow_v1"
 private const val KLIC_VYPLACENA_ROZDANI = "ck_paid_deals_v1"
 private const val KLIC_ZVUK_HLASKY = "ck_sound_voice_enabled_v1"
 private const val KLIC_VARIANTA_PRAVIDEL = "ck_rules_variant_v1"
+private const val KLIC_OBTIZNOST_BOTA = "ck_bot_difficulty_v1"
 
 data class AktivniKauceHry(
     val idRozdani: String,
@@ -281,6 +282,16 @@ fun nactiVychoziVariantuPravidel(): VariantaPravidel {
 
 fun ulozVychoziVariantuPravidel(varianta: VariantaPravidel) {
     ulozTextDoUloziste(KLIC_VARIANTA_PRAVIDEL, varianta.kod)
+}
+
+fun nactiVychoziObtiznostBota(): ObtiznostBota {
+    return ObtiznostBota.dleKodu(
+        nactiTextZUloziste(KLIC_OBTIZNOST_BOTA, ObtiznostBota.STREDNI.kod)
+    )
+}
+
+fun ulozVychoziObtiznostBota(obtiznost: ObtiznostBota) {
+    ulozTextDoUloziste(KLIC_OBTIZNOST_BOTA, obtiznost.kod)
 }
 
 fun ziskejUnikatniIdZarizeni(): String {

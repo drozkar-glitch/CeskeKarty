@@ -60,7 +60,8 @@ data class KonfiguraceOfflineHry(
     val variantaPravidel: VariantaPravidel = VariantaPravidel.HOSPODSKA,
     val jeOfflinePohar: Boolean = false,
     val celkemRozdani: Int = 3,
-    val rezimMariase: RezimMariase = RezimMariase.VOLENY
+    val rezimMariase: RezimMariase = RezimMariase.VOLENY,
+    val obtiznostBota: ObtiznostBota = ObtiznostBota.STREDNI
 )
 
 internal data class UiPolozkaVyuctovani(
@@ -204,6 +205,23 @@ private fun vypoctiKauciRozdani(
             }
         }
     }
+}
+
+private fun aplikujKoeficientObtiznostiBota(
+    surove: UiVyuctovani,
+    obtiznost: ObtiznostBota
+): UiVyuctovani {
+    val radekObtiznosti = UiPolozkaVyuctovani(
+        popis = "Obtížnost botů (${obtiznost.ikona} ${obtiznost.podtitul})",
+        hodnotaText = "výhra ${obtiznost.procentaVyhry} % • prohra ${obtiznost.procentaZtraty} %",
+        jeZvyraznena = obtiznost == ObtiznostBota.TEZKA
+    )
+    return surove.copy(
+        polozky = surove.polozky + radekObtiznosti,
+        hraci = surove.hraci.map { h ->
+            h.copy(zmenaTerezianu = obtiznost.prepocitejZmenuTerezianu(h.zmenaTerezianu))
+        }
+    )
 }
 
 private fun aplikujStropyMescuNaVyuctovani(
@@ -419,6 +437,11 @@ fun GameTableScreen(
     val aktivniRezimMariase: RezimMariase = stavMarias?.rezimMariase
         ?: onlineStul?.rezimMariase
         ?: pocatecniRezimMariase
+    val aktivniObtiznostBota: ObtiznostBota = if (jeOnlineRezim) {
+        ObtiznostBota.TEZKA
+    } else {
+        offlineKonfig?.obtiznostBota ?: ObtiznostBota.STREDNI
+    }
 
     var vybraneKartyDoTalonu by remember { mutableStateOf(emptyList<Karta>()) }
     var planovanyZavazekMariase by remember { mutableStateOf(ZavazekMariase.HRA) }
@@ -467,10 +490,22 @@ fun GameTableScreen(
         ziskejZustatekPredHrouProRozdani(aktualniIdRozdani)
     }
 
-    val vysledekPartie: UiVyuctovani? = remember(surovyVysledekPartie, lokalniIndex, zustatekPredRozdanim, onlineStul) {
-        surovyVysledekPartie?.let {
+    val vysledekPartie: UiVyuctovani? = remember(
+        surovyVysledekPartie,
+        lokalniIndex,
+        zustatekPredRozdanim,
+        onlineStul,
+        jeOnlineRezim,
+        aktivniObtiznostBota
+    ) {
+        surovyVysledekPartie?.let { surovy ->
+            val poObtiznosti = if (jeOnlineRezim) {
+                surovy
+            } else {
+                aplikujKoeficientObtiznostiBota(surovy, aktivniObtiznostBota)
+            }
             aplikujStropyMescuNaVyuctovani(
-                surove = it,
+                surove = poObtiznosti,
                 lokalniIndex = lokalniIndex,
                 zustatekPredHrou = zustatekPredRozdanim,
                 onlineStul = onlineStul
@@ -478,13 +513,18 @@ fun GameTableScreen(
         }
     }
 
-    val pozadovanaKauce = vypoctiKauciRozdani(
+    val zakladniKauce = vypoctiKauciRozdani(
         typHry = aktivniTypHry,
         lokalniIndex = lokalniIndex,
         stavPrsi = stavPrsi,
         stavSedma = stavSedma,
         stavMarias = stavMarias
     )
+    val pozadovanaKauce = if (jeOnlineRezim) {
+        zakladniKauce
+    } else {
+        aktivniObtiznostBota.prepocitejKauci(zakladniKauce)
+    }
 
     LaunchedEffect(aktualniIdRozdani, pozadovanaKauce, vysledekPartie == null, onlineStul?.stavMistnosti) {
         if (vysledekPartie == null &&
@@ -813,7 +853,7 @@ fun GameTableScreen(
                 val s = stavPrsi ?: return@LaunchedEffect
                 if (!s.jeKonec && s.naTahu == indexNaTahu) {
                     pockejNaStulAHlasku(praveUzavrenStych = false)
-                    val novy = PrsiEngine.provedTahBota(s)
+                    val novy = PrsiEngine.provedTahBota(s, aktivniObtiznostBota)
                     stavPrsi = novy
                     if (jeOnlineRezim) {
                         onlineStul?.let { st ->
@@ -827,7 +867,7 @@ fun GameTableScreen(
                 if (!s.jeKonec && s.naTahu == indexNaTahu) {
                     val uzavrenStych = s.aktualniStych.isEmpty() && s.posledniUzavrenyStych.isNotEmpty()
                     pockejNaStulAHlasku(praveUzavrenStych = uzavrenStych)
-                    val novy = SedmaEngine.provedTahBota(s)
+                    val novy = SedmaEngine.provedTahBota(s, aktivniObtiznostBota)
                     stavSedma = novy
                     if (jeOnlineRezim) {
                         onlineStul?.let { st ->
@@ -843,7 +883,7 @@ fun GameTableScreen(
                         s.aktualniStych.isEmpty() &&
                         s.posledniUzavrenyStych.isNotEmpty()
                     pockejNaStulAHlasku(praveUzavrenStych = uzavrenStych)
-                    val novy = MariasEngine.provedTahBota(s)
+                    val novy = MariasEngine.provedTahBota(s, aktivniObtiznostBota)
                     if (novy.faze == FazeMariase.ODKLADANI_TALONU && s.faze != FazeMariase.ODKLADANI_TALONU) {
                         planovanyZavazekMariase = novy.zavazek
                         vybraneKartyDoTalonu = emptyList()
@@ -1559,15 +1599,16 @@ private fun HorniListaStolu(
                 }
                 jeOnline -> variantaPravidel.stitekUStolu
                 offlineKonfig?.jeOfflinePohar == true -> {
+                    val obt = offlineKonfig.obtiznostBota.stitekUStolu
                     if (offlineKonfig.typHry != TypHry.MARIAS) {
                         val v0 = soucetBoduOffline.getOrElse(0) { 0 }
                         val v1 = soucetBoduOffline.getOrElse(1) { 0 }
-                        "POHÁR • Bitva $cisloOfflineRozdani ($v0:$v1)"
+                        "POHÁR ($obt) • Bitva $cisloOfflineRozdani ($v0:$v1)"
                     } else {
-                        "POHÁR $cisloOfflineRozdani/${offlineKonfig.celkemRozdani}"
+                        "POHÁR ($obt) $cisloOfflineRozdani/${offlineKonfig.celkemRozdani}"
                     }
                 }
-                else -> variantaPravidel.stitekUStolu
+                else -> "${variantaPravidel.stitekUStolu} • ${(offlineKonfig?.obtiznostBota ?: ObtiznostBota.STREDNI).stitekUStolu}"
             }
 
             val nadpisStolu = if (typHry == TypHry.MARIAS) rezimMariase.plnyNazev else typHry.nazev

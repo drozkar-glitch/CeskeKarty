@@ -63,38 +63,46 @@ internal object MariasBotAi {
         return ruka.any { it.barva == karta.barva && it.hodnota == druha }
     }
 
-    fun provedTah(stav: StavMarias): StavMarias {
+    fun provedTah(
+        stav: StavMarias,
+        obtiznost: ObtiznostBota = ObtiznostBota.TEZKA
+    ): StavMarias {
         if (stav.faze == FazeMariase.KONEC) return stav
         if (stav.rezimMariase == RezimMariase.LIZACI) {
-            return provedTahLizaci(stav)
+            return provedTahLizaci(stav, obtiznost)
         }
         return when (stav.faze) {
-            FazeMariase.DRAZBA -> MariasVariantyEngine.provedTahDrazbyBota(stav)
-            FazeMariase.VOLBA_TRUMFU -> provedVolbuTrumfuBota(stav)
-            FazeMariase.ODKLADANI_TALONU -> provedOdlozeniTalonuBota(stav)
-            FazeMariase.FLEKOVANI -> provedFlekovaniBota(stav)
-            FazeMariase.SEHRAVKA -> provedSehravku3Hracu(stav)
+            FazeMariase.DRAZBA -> MariasVariantyEngine.provedTahDrazbyBota(stav, obtiznost)
+            FazeMariase.VOLBA_TRUMFU -> provedVolbuTrumfuBota(stav, obtiznost)
+            FazeMariase.ODKLADANI_TALONU -> provedOdlozeniTalonuBota(stav, obtiznost)
+            FazeMariase.FLEKOVANI -> provedFlekovaniBota(stav, obtiznost)
+            FazeMariase.SEHRAVKA -> provedSehravku3Hracu(stav, obtiznost)
             FazeMariase.KONEC -> stav
         }
     }
 
-    private fun provedVolbuTrumfuBota(stav: StavMarias): StavMarias {
+    private fun provedVolbuTrumfuBota(
+        stav: StavMarias,
+        obtiznost: ObtiznostBota
+    ): StavMarias {
         if (stav.rezimMariase == RezimMariase.LICITOVANY) {
             return MariasVariantyEngine.zvolTrumfPoDrazbeBot(stav)
         }
         val fh = stav.indexForhonta
         val ruka7 = stav.ruceHracu.getOrNull(fh) ?: return stav
 
-        val pocetEs = ruka7.count { it.hodnota == HodnotaKarty.ESO }
-        val pocetKralu = ruka7.count { it.hodnota == HodnotaKarty.KRAL }
-        if (pocetEs >= 4 && pocetKralu >= 2) {
-            return MariasEngine.zvolTrumfNeboHruBezTrumfu(stav, null, false, ZavazekMariase.DURCH)
-        }
-        val nizkeBetl = ruka7.count {
-            it.hodnota == HodnotaKarty.R7 || it.hodnota == HodnotaKarty.R8 || it.hodnota == HodnotaKarty.R9
-        }
-        if (nizkeBetl >= 6 && pocetEs == 0) {
-            return MariasEngine.zvolTrumfNeboHruBezTrumfu(stav, null, false, ZavazekMariase.BETL)
+        if (obtiznost != ObtiznostBota.LEHKA) {
+            val pocetEs = ruka7.count { it.hodnota == HodnotaKarty.ESO }
+            val pocetKralu = ruka7.count { it.hodnota == HodnotaKarty.KRAL }
+            if (pocetEs >= 4 && pocetKralu >= 2) {
+                return MariasEngine.zvolTrumfNeboHruBezTrumfu(stav, null, false, ZavazekMariase.DURCH)
+            }
+            val nizkeBetl = ruka7.count {
+                it.hodnota == HodnotaKarty.R7 || it.hodnota == HodnotaKarty.R8 || it.hodnota == HodnotaKarty.R9
+            }
+            if (nizkeBetl >= 6 && pocetEs == 0) {
+                return MariasEngine.zvolTrumfNeboHruBezTrumfu(stav, null, false, ZavazekMariase.BETL)
+            }
         }
 
         var nejlepsiBarva: BarvaKarty? = null
@@ -181,14 +189,39 @@ internal object MariasBotAi {
         return nejDvojice
     }
 
-    private fun provedOdlozeniTalonuBota(stav: StavMarias): StavMarias {
+    private fun provedOdlozeniTalonuBota(
+        stav: StavMarias,
+        obtiznost: ObtiznostBota
+    ): StavMarias {
         val povoleneZavazky = MariasEngine.zjistiPovoleneZavazkyTalonu(stav)
         if (stav.zavazek.jeBezTrumfu) {
             val odhoz = vyberDveKartyDoTalonuBot(stav, stav.zavazek)
             return MariasEngine.potvrdTalonAZavazek(stav, odhoz, stav.zavazek)
         }
 
+        if (obtiznost == ObtiznostBota.LEHKA) {
+            val ruka12 = stav.ruceHracu[stav.indexForhonta]
+            val zaklad = povoleneZavazky.first()
+            val povoleneDoTalonu = MariasEngine.zjistiKartyPovoleneDoTalonu(stav, zaklad).toList()
+            val levne = povoleneDoTalonu
+                .sortedWith(
+                    compareBy<Karta>(
+                        { if (it.barva == stav.trumf) 1 else 0 },
+                        { it.hodnota.silaMarias }
+                    )
+                )
+                .take(2)
+                .ifEmpty { ruka12.take(2) }
+            return MariasEngine.potvrdTalonAZavazek(stav, levne, zaklad)
+        }
+
         val vp = stav.variantaPravidel
+        val povaha = zjistiPovahuBota(stav.jmenaHracu.getOrElse(stav.indexForhonta) { "" })
+        val posunPovahy = when (povaha) {
+            PovahaBota.ODVAZNY_STRELEC -> -3
+            PovahaBota.OPATRNY_OBRANCE -> 4
+            PovahaBota.ROZVAZNY_TAKTIK -> 0
+        }
         val ruka12 = stav.ruceHracu[stav.indexForhonta]
         val trumf = stav.trumf
         val zakladniOdhoz = vyberDveKartyDoTalonuBot(stav, povoleneZavazky.first())
@@ -218,20 +251,27 @@ internal object MariasBotAi {
         val odhadProSto = odhadKaret + hlaskyProSto
         val maAlesponJednuHlasku = hlaskyProSto > 0
 
+        // Hospodský odvážný blaf síly sedmy u Mistra-střelce (se 4 silnými trumfy včetně E+10/Kr a trumfové 7)
+        val odvaznaHospodskaSedma = vp == VariantaPravidel.HOSPODSKA &&
+            obtiznost == ObtiznostBota.TEZKA &&
+            povaha == PovahaBota.ODVAZNY_STRELEC &&
+            maTrumf7 && maTrumfEso && trumfy.size == 4 && trumfVysoke >= 2 && vedlejsiEsa >= 1
+
         val chteny = when {
             ZavazekMariase.STO_A_DVE_SEDMY in povoleneZavazky &&
                 maTrumf7 && maTrumfEso && pocetVsechSedem >= 2 && trumfy.size >= 6 &&
-                (vp == VariantaPravidel.HOSPODSKA || maAlesponJednuHlasku) && odhadProSto >= 110 ->
+                (vp == VariantaPravidel.HOSPODSKA || maAlesponJednuHlasku) && odhadProSto >= 110 + posunPovahy ->
                 ZavazekMariase.STO_A_DVE_SEDMY
             ZavazekMariase.STO_A_SEDMA in povoleneZavazky &&
                 maTrumf7 && trumfy.size >= 5 &&
-                (vp == VariantaPravidel.HOSPODSKA || maAlesponJednuHlasku) && odhadProSto >= 105 ->
+                (vp == VariantaPravidel.HOSPODSKA || maAlesponJednuHlasku) && odhadProSto >= 105 + posunPovahy ->
                 ZavazekMariase.STO_A_SEDMA
             ZavazekMariase.STO in povoleneZavazky &&
                 trumfy.size >= 4 &&
-                (vp == VariantaPravidel.HOSPODSKA || maAlesponJednuHlasku) && odhadProSto >= 102 ->
+                (vp == VariantaPravidel.HOSPODSKA || maAlesponJednuHlasku) && odhadProSto >= 102 + posunPovahy ->
                 ZavazekMariase.STO
-            ZavazekMariase.HRA_A_SEDMA in povoleneZavazky && maTrumf7 && trumfy.size >= 5 && trumfVysoke >= 2 ->
+            ZavazekMariase.HRA_A_SEDMA in povoleneZavazky &&
+                ((maTrumf7 && trumfy.size >= 5 && trumfVysoke >= 2) || odvaznaHospodskaSedma) ->
                 ZavazekMariase.HRA_A_SEDMA
             else ->
                 povoleneZavazky.first()
@@ -253,7 +293,10 @@ internal object MariasBotAi {
             (vBarve.size >= 4 && Karta(barva, HodnotaKarty.KRAL) in vBarve)
     }
 
-    private fun provedFlekovaniBota(stav: StavMarias): StavMarias {
+    private fun provedFlekovaniBota(
+        stav: StavMarias,
+        obtiznost: ObtiznostBota
+    ): StavMarias {
         val idx = stav.naTahu
         val ruka = stav.ruceHracu.getOrNull(idx) ?: return MariasEngine.odpovezNaFlekovani(stav, idx, false, false)
         val lzeHra = MariasEngine.muzeHracFlekHry(stav, idx)
@@ -261,36 +304,129 @@ internal object MariasBotAi {
         if (!lzeHra && !lzeSedma) return MariasEngine.odpovezNaFlekovani(stav, idx, false, false)
 
         val trumf = stav.trumf
+        val povaha = zjistiPovahuBota(stav.jmenaHracu.getOrElse(idx) { "" })
+        val jeMistr = obtiznost == ObtiznostBota.TEZKA
+        val jeLehka = obtiznost == ObtiznostBota.LEHKA
+        val vynasimPrvni = MariasEngine.kdoVynasiPrvniStych(stav) == idx
+
+        if (jeLehka) {
+            if (idx != stav.indexForhonta && stav.nasobekFlekHra == 1 && lzeHra) {
+                val tutovka = (stav.zavazek == ZavazekMariase.DURCH && vynasimPrvni && ruka.any { it.hodnota == HodnotaKarty.ESO }) ||
+                    (!stav.jeBetlNeboDurch && ruka.count { it.barva == trumf } >= 5)
+                if (tutovka) {
+                    return MariasEngine.odpovezNaFlekovani(stav, idx, true, false)
+                }
+            }
+            return MariasEngine.odpovezNaFlekovani(stav, idx, false, false)
+        }
+
         if (idx == stav.indexForhonta) {
-            val trumfy = ruka.count { it.barva == trumf }
+            val trumfy = ruka.filter { it.barva == trumf }
+            val trumfVysoke = trumfy.count {
+                it.hodnota == HodnotaKarty.ESO || it.hodnota == HodnotaKarty.R10 || it.hodnota == HodnotaKarty.KRAL
+            }
             val esa = ruka.count { it.hodnota == HodnotaKarty.ESO }
             val ma40 = trumf != null && Karta(trumf, HodnotaKarty.SVRSEK) in ruka && Karta(trumf, HodnotaKarty.KRAL) in ruka
-            val daReHra = lzeHra && stav.nasobekFlekHra <= 2 && (trumfy >= 6 || (trumfy >= 5 && (esa >= 3 || ma40)))
-            val daReSedma = lzeSedma && stav.nasobekFlekSedma <= 2 && trumfy >= 6 &&
-                trumf != null && Karta(trumf, HodnotaKarty.ESO) in ruka && Karta(trumf, HodnotaKarty.R7) in ruka
+            val strelecPosun = if (povaha == PovahaBota.ODVAZNY_STRELEC) -1 else if (povaha == PovahaBota.OPATRNY_OBRANCE) 1 else 0
+
+            val daReHra = lzeHra && when {
+                stav.zavazek == ZavazekMariase.DURCH ->
+                    stav.nasobekFlekHra <= (if (jeMistr) 8 else 2) && esa == 4 && ruka.count { it.hodnota == HodnotaKarty.KRAL } >= 3
+                stav.zavazek == ZavazekMariase.BETL ->
+                    stav.nasobekFlekHra <= 2 && ruka.all { it.hodnota.silaBetlDurch <= 3 }
+                stav.nasobekFlekHra == 2 ->
+                    trumfy.size >= (6 + strelecPosun).coerceAtLeast(5) ||
+                        (trumfy.size >= 5 && (esa >= 3 || ma40))
+                jeMistr && stav.nasobekFlekHra == 8 ->
+                    // Boty (16×): drtivý list forhonta
+                    (trumfy.size >= 7 && trumfVysoke >= 2 && ma40) ||
+                        (povaha == PovahaBota.ODVAZNY_STRELEC && trumfy.size >= 6 && ma40 && esa >= 3)
+                else -> false
+            }
+
+            val maTrumfEso = trumf != null && Karta(trumf, HodnotaKarty.ESO) in ruka
+            val maTrumf7 = trumf != null && Karta(trumf, HodnotaKarty.R7) in ruka
+            val daReSedma = lzeSedma && maTrumfEso && maTrumf7 && when {
+                stav.nasobekFlekSedma == 2 ->
+                    trumfy.size >= (if (povaha == PovahaBota.ODVAZNY_STRELEC) 5 else 6) && trumfVysoke >= 2
+                jeMistr && stav.nasobekFlekSedma == 8 ->
+                    // Boty (16×) na sedmu: 7 ze všech 8 trumfů včetně Esa a vysokého krytí
+                    trumfy.size >= 7 && trumfVysoke >= 2
+                else -> false
+            }
             return MariasEngine.odpovezNaFlekovani(stav, idx, daReHra, daReSedma)
         } else {
             val trumfy = ruka.filter { it.barva == trumf }
+            val trumfVysoke = trumfy.count {
+                it.hodnota == HodnotaKarty.ESO || it.hodnota == HodnotaKarty.R10 || it.hodnota == HodnotaKarty.KRAL
+            }
             val esa = ruka.count { it.hodnota == HodnotaKarty.ESO }
             val ma40 = trumf != null && Karta(trumf, HodnotaKarty.SVRSEK) in ruka && Karta(trumf, HodnotaKarty.KRAL) in ruka
-            val vynasimPrvni = MariasEngine.kdoVynasiPrvniStych(stav) == idx
+            val nizkeBetl = ruka.count { it.hodnota == HodnotaKarty.R7 || it.hodnota == HodnotaKarty.R8 }
+            val renonsy = BarvaKarty.entries.count { b -> ruka.none { it.barva == b } }
 
-            val daFlekHra = lzeHra && stav.nasobekFlekHra == 1 && when (stav.zavazek) {
-                ZavazekMariase.DURCH -> (vynasimPrvni && esa >= 1) || esa >= 2 || BarvaKarty.entries.any { maKrytehoStoperaDurch(ruka, it) }
-                ZavazekMariase.BETL -> ruka.count { it.hodnota == HodnotaKarty.R7 || it.hodnota == HodnotaKarty.R8 } >= 4 &&
-                    BarvaKarty.entries.any { b -> ruka.none { it.barva == b } }
-                else -> trumfy.size >= 4 || (trumfy.size >= 3 && (esa >= 2 || ma40))
+            val daFlekHra = lzeHra && when (stav.zavazek) {
+                ZavazekMariase.DURCH -> when {
+                    // Obránce na vlastním 1. výnosu s Esem poráží Durch se 100% jistotou -> až Kalhoty (32×)!
+                    vynasimPrvni && esa >= 1 ->
+                        stav.nasobekFlekHra == 1 || jeMistr
+                    stav.nasobekFlekHra == 1 ->
+                        esa >= 2 || BarvaKarty.entries.any { maKrytehoStoperaDurch(ruka, it) }
+                    jeMistr && stav.nasobekFlekHra == 4 ->
+                        esa >= 3 || (esa >= 2 && BarvaKarty.entries.any { maKrytehoStoperaDurch(ruka, it) })
+                    else -> false
+                }
+                ZavazekMariase.BETL -> when {
+                    stav.nasobekFlekHra == 1 ->
+                        nizkeBetl >= 4 && renonsy >= 1
+                    jeMistr && stav.nasobekFlekHra == 4 ->
+                        nizkeBetl >= 5 && renonsy >= 2
+                    else -> false
+                }
+                else -> when {
+                    stav.nasobekFlekHra == 1 ->
+                        trumfy.size >= 4 ||
+                            (trumfy.size >= 3 && (esa >= 2 || ma40)) ||
+                            (povaha == PovahaBota.ODVAZNY_STRELEC && stav.zavazek.hlasiSto && esa >= 2 && trumfy.size >= 2)
+                    jeMistr && stav.nasobekFlekHra == 4 ->
+                        // Tutti (8×) obrany
+                        (trumfy.size >= 5 && trumfVysoke >= 2) ||
+                            (trumfy.size >= 4 && ma40 && esa >= 1)
+                    jeMistr && stav.nasobekFlekHra == 16 ->
+                        // Kalhoty (32×) obrany: 6+ trumfů s Esem a Desítkou proti forhontovi!
+                        trumfy.size >= 6 &&
+                            trumf != null &&
+                            Karta(trumf, HodnotaKarty.ESO) in ruka &&
+                            Karta(trumf, HodnotaKarty.R10) in ruka
+                    else -> false
+                }
             }
+
+            val drzimJehoTrumf7 = trumf != null && Karta(trumf, HodnotaKarty.R7) in ruka
             val ctyriPomocne = stav.variantaPravidel == VariantaPravidel.SVAZOVA &&
                 stav.zavazek.hlasiDveSedmy &&
                 stav.pomocnaBarva != null &&
                 ruka.count { it.barva == stav.pomocnaBarva } >= 4
-            val daFlekSedma = lzeSedma && stav.nasobekFlekSedma == 1 && trumf != null && (
-                ctyriPomocne ||
-                    Karta(trumf, HodnotaKarty.R7) in ruka ||
-                    (trumfy.size >= 4 && trumfy.any { it.hodnota == HodnotaKarty.ESO || it.hodnota == HodnotaKarty.R10 }) ||
-                    (trumfy.size >= 3 && Karta(trumf, HodnotaKarty.ESO) in ruka && Karta(trumf, HodnotaKarty.R10) in ruka)
-                )
+
+            val daFlekSedma = lzeSedma && trumf != null && when {
+                // V hospodském blafu forhonta držíme jeho hlášenou trumfovou sedmu přímo my!
+                drzimJehoTrumf7 ->
+                    stav.nasobekFlekSedma == 1 || jeMistr
+                stav.nasobekFlekSedma == 1 ->
+                    ctyriPomocne ||
+                        (trumfy.size >= 4 && trumfy.any { it.hodnota == HodnotaKarty.ESO || it.hodnota == HodnotaKarty.R10 }) ||
+                        (trumfy.size >= 3 && Karta(trumf, HodnotaKarty.ESO) in ruka && Karta(trumf, HodnotaKarty.R10) in ruka) ||
+                        (povaha == PovahaBota.ODVAZNY_STRELEC && trumfy.size >= 4)
+                jeMistr && stav.nasobekFlekSedma == 4 ->
+                    // Tutti (8×) na sedmu
+                    ctyriPomocne ||
+                        (trumfy.size >= 5 && Karta(trumf, HodnotaKarty.ESO) in ruka) ||
+                        (trumfy.size >= 4 && Karta(trumf, HodnotaKarty.ESO) in ruka && Karta(trumf, HodnotaKarty.R10) in ruka)
+                jeMistr && stav.nasobekFlekSedma == 16 ->
+                    // Kalhoty (32×) na sedmu
+                    trumfy.size >= 5 && Karta(trumf, HodnotaKarty.ESO) in ruka && Karta(trumf, HodnotaKarty.R10) in ruka
+                else -> false
+            }
             return MariasEngine.odpovezNaFlekovani(stav, idx, daFlekHra, daFlekSedma)
         }
     }
@@ -668,16 +804,25 @@ internal object MariasBotAi {
             }
         }
 
-        // 2) Ve svazovém režimu má aktér při hlášené Sedmě / Dvou sedmách příslušné sedmy v ruce (ne v talonu)
+        // 2) Ve svazovém režimu má aktér při hlášené Sedmě / Dvou sedmách příslušné sedmy 100% v ruce;
+        // v hospodském režimu to platí obvykle (~82 %), ale Mistr v obraně počítá i s možností blafu forhonta!
         val trumf7 = stav.trumf?.let { Karta(it, HodnotaKarty.R7) }
         val pomocna7 = stav.pomocnaBarva?.let { Karta(it, HodnotaKarty.R7) }
-        if (stav.variantaPravidel == VariantaPravidel.SVAZOVA && idxBota != fh && stav.zavazek.hlasiSedmu) {
+        val pripnoutHlasenouSedmu = idxBota != fh && stav.zavazek.hlasiSedmu && (
+            stav.variantaPravidel == VariantaPravidel.SVAZOVA || nahoda.nextInt(100) < 82
+            )
+        if (pripnoutHlasenouSedmu) {
             val cilRukaFh = if (fh == pA) rukaA else rukaB
             val maxFh = if (fh == pA) cilA else cilB
             if (trumf7 != null && cilRukaFh.size < maxFh && volne.remove(trumf7)) {
                 cilRukaFh.add(trumf7)
             }
-            if (stav.zavazek.hlasiDveSedmy && pomocna7 != null && cilRukaFh.size < maxFh && volne.remove(pomocna7)) {
+            if (stav.variantaPravidel == VariantaPravidel.SVAZOVA &&
+                stav.zavazek.hlasiDveSedmy &&
+                pomocna7 != null &&
+                cilRukaFh.size < maxFh &&
+                volne.remove(pomocna7)
+            ) {
                 cilRukaFh.add(pomocna7)
             }
         }
@@ -763,11 +908,99 @@ internal object MariasBotAi {
         )
     }
 
-    private fun provedSehravku3Hracu(stav: StavMarias): StavMarias {
+    private fun provedSehravku3Lehka(
+        stav: StavMarias,
+        idx: Int,
+        povolene: List<Karta>,
+        nahoda: Random
+    ): StavMarias {
+        val ruka = stav.ruceHracu[idx]
+        if (nahoda.nextInt(100) < 32) {
+            return MariasEngine.zahrajKartu(stav, idx, povolene[nahoda.nextInt(povolene.size)])
+        }
+        if (stav.aktualniStych.isEmpty()) {
+            val hlaska = if (!stav.jeBetlNeboDurch) {
+                povolene.firstOrNull { soucastHlasky(ruka, it) }
+            } else null
+            if (hlaska != null) return MariasEngine.zahrajKartu(stav, idx, hlaska)
+            val klidna = if (stav.zavazek == ZavazekMariase.DURCH && idx == stav.indexForhonta) {
+                povolene.maxBy { it.silaProMarias(true) }
+            } else {
+                povolene.minBy { it.silaProMarias(stav.jeBetlNeboDurch) }
+            }
+            return MariasEngine.zahrajKartu(stav, idx, klidna)
+        }
+        val levna = povolene.minBy { it.hodnota.bodyMariasSedma * 10 + it.silaProMarias(stav.jeBetlNeboDurch) }
+        return MariasEngine.zahrajKartu(stav, idx, levna)
+    }
+
+    private fun taktickyBonusObranyMistr(
+        stav: StavMarias,
+        idxBota: Int,
+        karta: Karta
+    ): Double {
+        if (stav.jeBetlNeboDurch || idxBota == stav.indexForhonta) return 0.0
+        val trumf = stav.trumf
+        val trumfSedma = trumf?.let { Karta(it, HodnotaKarty.R7) }
+        val spoluobrance = (0..2).firstOrNull { it != stav.indexForhonta && it != idxBota } ?: return 0.0
+
+        // 1) Třetí ve štychu: pokud štych bere spoluobránce, namaž mu ohrožené body (Desítku / Eso)
+        if (stav.aktualniStych.size == 2) {
+            val testStych = stav.aktualniStych + TahStychuMariase(idxBota, "", karta)
+            val vitez = MariasEngine.urciVitezeStychu(testStych, trumf, false).indexHrace
+            if (vitez == spoluobrance) {
+                return when {
+                    karta.barva != trumf && karta.hodnota == HodnotaKarty.R10 -> 18.0
+                    karta.barva != trumf && karta.hodnota == HodnotaKarty.ESO -> 11.0
+                    karta == trumfSedma && stav.cisloStychu < 10 -> -22.0
+                    else -> 2.0
+                }
+            }
+            if (vitez == idxBota) {
+                val predtimBralPartak = MariasEngine.urciVitezeStychu(stav.aktualniStych, trumf, false).indexHrace == spoluobrance
+                if (predtimBralPartak && karta.barva == trumf) {
+                    return -8.0
+                }
+            }
+            return 0.0
+        }
+
+        // 2) Výnos obránce: hraj do zjištěného renonsu spoluobránce (pokud mu nedošly trumfy) a vyhni se renonsu forhonta
+        if (stav.aktualniStych.isEmpty() && karta.barva != trumf) {
+            val maskaPartaka = stav.chybejiciBarvyMaska.getOrElse(spoluobrance) { 0 }
+            val maskaForhonta = stav.chybejiciBarvyMaska.getOrElse(stav.indexForhonta) { 0 }
+            val trumfBit = if (trumf != null) (1 shl trumf.ordinal) else 0
+            val barvaBit = 1 shl karta.barva.ordinal
+
+            val partakMaRenonsSMoznymTrumfem = (maskaPartaka and barvaBit) != 0 && (maskaPartaka and trumfBit) == 0
+            val forhontMaRenonsSMoznymTrumfem = (maskaForhonta and barvaBit) != 0 && (maskaForhonta and trumfBit) == 0
+
+            var bonus = 0.0
+            if (partakMaRenonsSMoznymTrumfem && karta.hodnota != HodnotaKarty.R10) {
+                bonus += 14.0
+            }
+            if (forhontMaRenonsSMoznymTrumfem && karta.hodnota.bodyMariasSedma >= 10) {
+                bonus -= 16.0
+            }
+            return bonus
+        }
+
+        return 0.0
+    }
+
+    private fun provedSehravku3Hracu(
+        stav: StavMarias,
+        obtiznost: ObtiznostBota
+    ): StavMarias {
         val idx = stav.naTahu
         val povolene = MariasEngine.zjistiPovoleneKarty(stav, idx).toList()
         if (povolene.isEmpty()) return stav
         if (povolene.size == 1) return MariasEngine.zahrajKartu(stav, idx, povolene.first())
+
+        val nahoda = Random(ziskejAktualniCasMs() xor (stav.cisloTahu.toLong() * 2654435761L))
+        if (obtiznost == ObtiznostBota.LEHKA) {
+            return provedSehravku3Lehka(stav, idx, povolene, nahoda)
+        }
 
         val mojeRuka = stav.ruceHracu[idx]
         val zname = HashSet<Karta>(32)
@@ -779,12 +1012,25 @@ internal object MariasBotAi {
         }
         val nevidene = VSECHNY_KARTY_32.filterNot { it in zname }
 
-        val jeKoncovka = stav.cisloStychu >= 7
-        val pocetSvetu = if (jeKoncovka) 20 else 18
-        val hloubkaStychu = if (jeKoncovka) 5 else 2
-        val rozpocetNaAkci = if (jeKoncovka) 850 else 500
+        val jeMistr = obtiznost == ObtiznostBota.TEZKA
+        val jeKoncovka = if (jeMistr) stav.cisloStychu >= 6 else stav.cisloStychu >= 8
+        val pocetSvetu = when {
+            jeMistr && jeKoncovka -> 26
+            jeMistr -> 22
+            else -> 8
+        }
+        val hloubkaStychu = when {
+            jeMistr && jeKoncovka -> 5
+            jeMistr -> 2
+            jeKoncovka -> 3
+            else -> 1
+        }
+        val rozpocetNaAkci = when {
+            jeMistr && jeKoncovka -> 1100
+            jeMistr -> 650
+            else -> 240
+        }
 
-        val nahoda = Random(ziskejAktualniCasMs() xor (stav.cisloTahu.toLong() * 2654435761L))
         val souctyProForhonta = DoubleArray(povolene.size)
 
         repeat(pocetSvetu) {
@@ -813,12 +1059,13 @@ internal object MariasBotAi {
         for ((kIdx, karta) in povolene.withIndex()) {
             val prumerForhonta = souctyProForhonta[kIdx] / pocetSvetu.toDouble()
             val mojePerspektiva = if (jsemForhont) prumerForhonta else -prumerForhonta
+            val souhraObrany = if (jeMistr) taktickyBonusObranyMistr(stav, idx, karta) else 0.0
             val jemnaKorekce = when {
                 trumfSedma != null && karta == trumfSedma && stav.cisloStychu < 10 -> -0.15
                 soucastHlasky(mojeRuka, karta) && stav.aktualniStych.isEmpty() -> 0.08
                 else -> -karta.hodnota.silaMarias * 0.005
             }
-            val celkem = mojePerspektiva + jemnaKorekce
+            val celkem = mojePerspektiva + souhraObrany + jemnaKorekce
             if (celkem > nejSkore) {
                 nejSkore = celkem
                 nejIdx = kIdx
@@ -982,9 +1229,12 @@ internal object MariasBotAi {
         }
     }
 
-    private fun provedTahLizaci(stav: StavMarias): StavMarias {
+    private fun provedTahLizaci(
+        stav: StavMarias,
+        obtiznost: ObtiznostBota
+    ): StavMarias {
         val idx = stav.naTahu
-        if (MariasEngine.muzeVymenitTrumfovouSedmu(stav, idx)) {
+        if (obtiznost != ObtiznostBota.LEHKA && MariasEngine.muzeVymenitTrumfovouSedmu(stav, idx)) {
             val otoceny = stav.otocenyTrumf
             if (otoceny != null && otoceny.hodnota != HodnotaKarty.R7 && otoceny.hodnota != HodnotaKarty.R8) {
                 return MariasEngine.vymenTrumfovouSedmu(stav, idx)
@@ -999,7 +1249,14 @@ internal object MariasBotAi {
         val trumf = stav.trumf
         val trumfSedma = trumf?.let { Karta(it, HodnotaKarty.R7) }
 
-        if (stav.lizaciBalicek.isEmpty()) {
+        if (obtiznost == ObtiznostBota.LEHKA) {
+            val nahoda = Random(ziskejAktualniCasMs() xor (stav.cisloTahu.toLong() * 2654435761L))
+            if (nahoda.nextInt(100) < 35) {
+                return MariasEngine.zahrajKartu(stav, idx, povolene[nahoda.nextInt(povolene.size)])
+            }
+        }
+
+        if (stav.lizaciBalicek.isEmpty() && obtiznost != ObtiznostBota.LEHKA) {
             val zname = HashSet<Karta>(32)
             zname.addAll(stav.odehraneKarty)
             for (t in stav.aktualniStych) zname.add(t.karta)
@@ -1031,11 +1288,12 @@ internal object MariasBotAi {
                 jeKonec = false
             )
 
+            val rozpocetLizaci = if (obtiznost == ObtiznostBota.TEZKA) 20_000 else 180
             var nejKarta = povolene.first()
             var nejHodnota = Int.MIN_VALUE
             for (k in povolene) {
                 val poAkci = simZahrajLizaci(korenSim, k)
-                val citac = CitacUzluMarias(15_000)
+                val citac = CitacUzluMarias(rozpocetLizaci)
                 val hod = alphaBetaLizaci(poAkci, Int.MIN_VALUE / 2, Int.MAX_VALUE / 2, idx, citac)
                 if (hod > nejHodnota) {
                     nejHodnota = hod

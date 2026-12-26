@@ -21,6 +21,24 @@ val TURNAJOVI_BOTI: List<Pair<String, String>> = listOf(
     "bot_venca" to "Venca (Bot)"
 )
 
+enum class PovahaBota(val kratkyPopis: String) {
+    ODVAZNY_STRELEC("Odvážný střelec"),
+    ROZVAZNY_TAKTIK("Rozvážný taktik"),
+    OPATRNY_OBRANCE("Opatrný obránce")
+}
+
+fun zjistiPovahuBota(jmenoNeboId: String): PovahaBota {
+    val norm = jmenoNeboId.trim().lowercase()
+    return when {
+        norm.contains("pepa") || norm.contains("franta") || norm.contains("venca") ->
+            PovahaBota.ODVAZNY_STRELEC
+        norm.contains("vašek") || norm.contains("vasek") || norm.contains("tonda") || norm.contains("lojza") ->
+            PovahaBota.OPATRNY_OBRANCE
+        else ->
+            PovahaBota.ROZVAZNY_TAKTIK
+    }
+}
+
 fun vylosujJmenaOfflineBotu(pocetBotu: Int): List<String> {
     if (pocetBotu <= 0) return emptyList()
     return TURNAJOVI_BOTI.shuffled().take(pocetBotu).map { it.second }

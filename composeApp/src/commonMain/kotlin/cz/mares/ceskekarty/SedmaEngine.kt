@@ -497,7 +497,10 @@ object SedmaEngine {
             stav.aktualniStych[n - 2].karta.hodnota == hodnotaKarty
     }
 
-    private fun provedTahSFaziTalonu(stav: StavSedma): StavSedma {
+    private fun provedTahSFaziTalonu(
+        stav: StavSedma,
+        povaha: PovahaBota = PovahaBota.ROZVAZNY_TAKTIK
+    ): StavSedma {
         val idx = stav.naTahu
         val ruka = stav.ruceHracu[idx]
 
@@ -539,9 +542,13 @@ object SedmaEngine {
                 if (hroziNahravkaNaSpalenou(stav, dalsiStejna.hodnota, zbyvaCizich(dalsiStejna.hodnota))) {
                     return pustStych(stav, idx)
                 }
+                if (povaha == PovahaBota.OPATRNY_OBRANCE && zbyvaCizichSedem > 0) {
+                    return pustStych(stav, idx)
+                }
                 val maJisteni = pocetVlastnichSedem >= 1 ||
                     ruka.count { it.hodnota == dalsiStejna.hodnota } >= 2 ||
-                    zbyvaCizichSedem == 0
+                    zbyvaCizichSedem == 0 ||
+                    (povaha == PovahaBota.ODVAZNY_STRELEC && zbyvaCizichSedem <= 2)
                 return if (maJisteni) zahrajKartu(stav, idx, dalsiStejna) else pustStych(stav, idx)
             } else {
                 // Štych přebil soupeř:
@@ -670,13 +677,24 @@ object SedmaEngine {
         if (sedmicka != null && !hroziNahravkaNaSpalenou(stav, HodnotaKarty.R7, zbyvaCizichSedem)) {
             val zbyvaVedouci = if (vedouci != null) zbyvaCizich(vedouci) else 0
             val jsemPosledniVeStychu4 = stav.pocetHracu == 4 && stav.aktualniStych.size == 3
-            val vzitSedmou = bodyVeStychu >= 20 ||
-                jsemPosledniVeStychu4 ||
-                pocetVlastnichSedem >= 2 ||
-                zbyvaVedouci <= 1 ||
-                nejlepsiPlivaOdhoz == null ||
-                mojeBody < souperBody ||
-                ((stav.cisloTahu + stav.odehraneKarty.size) % 3 != 0)
+            val vzitSedmou = when (povaha) {
+                PovahaBota.ODVAZNY_STRELEC -> true
+                PovahaBota.OPATRNY_OBRANCE ->
+                    bodyVeStychu >= 20 ||
+                        jsemPosledniVeStychu4 ||
+                        pocetVlastnichSedem >= 2 ||
+                        zbyvaVedouci == 0 ||
+                        nejlepsiPlivaOdhoz == null ||
+                        mojeBody + 10 < souperBody
+                PovahaBota.ROZVAZNY_TAKTIK ->
+                    bodyVeStychu >= 20 ||
+                        jsemPosledniVeStychu4 ||
+                        pocetVlastnichSedem >= 2 ||
+                        zbyvaVedouci <= 1 ||
+                        nejlepsiPlivaOdhoz == null ||
+                        mojeBody < souperBody ||
+                        ((stav.cisloTahu + stav.odehraneKarty.size) % 3 != 0)
+            }
             if (vzitSedmou) {
                 return zahrajKartu(stav, idx, sedmicka)
             }
@@ -1004,7 +1022,55 @@ object SedmaEngine {
         )
     }
 
-    fun provedTahBota(stav: StavSedma): StavSedma {
+    private fun provedTahSedmaLehka(stav: StavSedma, idx: Int, nahoda: Random): StavSedma {
+        val ruka = stav.ruceHracu[idx]
+        if (stav.muzePustitStych) {
+            if (stav.prozatimBereHrac == idx) {
+                return pustStych(stav, idx)
+            }
+            val povolene = zjistiPovoleneKarty(stav, idx)
+            val bodyStychu = stav.aktualniStych.sumOf { it.karta.hodnota.bodyMariasSedma }
+            return if (bodyStychu >= 10 && povolene.isNotEmpty() && nahoda.nextInt(100) < 65) {
+                zahrajKartu(stav, idx, povolene[nahoda.nextInt(povolene.size)])
+            } else {
+                pustStych(stav, idx)
+            }
+        }
+
+        if (stav.aktualniStych.isEmpty()) {
+            val bezSedem = ruka.filter { it.hodnota != HodnotaKarty.R7 }
+            val plivy = bezSedem.filter { it.hodnota.bodyMariasSedma == 0 }
+            val kandidat = if (plivy.isNotEmpty() && nahoda.nextInt(100) < 75) {
+                plivy[nahoda.nextInt(plivy.size)]
+            } else if (bezSedem.isNotEmpty()) {
+                bezSedem[nahoda.nextInt(bezSedem.size)]
+            } else {
+                ruka[nahoda.nextInt(ruka.size)]
+            }
+            return zahrajKartu(stav, idx, kandidat)
+        }
+
+        val vedouci = stav.vedouciHodnota
+        val bodyVeStychu = stav.aktualniStych.sumOf { it.karta.hodnota.bodyMariasSedma }
+        val prebijeci = ruka.filter { it.hodnota == vedouci || it.hodnota == HodnotaKarty.R7 }
+        if (bodyVeStychu >= 10 && prebijeci.isNotEmpty() && nahoda.nextInt(100) < 72) {
+            val stejna = prebijeci.firstOrNull { it.hodnota == vedouci && it.hodnota != HodnotaKarty.R7 }
+            return zahrajKartu(stav, idx, stejna ?: prebijeci[nahoda.nextInt(prebijeci.size)])
+        }
+
+        val plivy = ruka.filter { it.hodnota != HodnotaKarty.R7 && it.hodnota.bodyMariasSedma == 0 }
+        val odhoz = if (plivy.isNotEmpty() && nahoda.nextInt(100) < 78) {
+            plivy[nahoda.nextInt(plivy.size)]
+        } else {
+            ruka[nahoda.nextInt(ruka.size)]
+        }
+        return zahrajKartu(stav, idx, odhoz)
+    }
+
+    fun provedTahBota(
+        stav: StavSedma,
+        obtiznost: ObtiznostBota = ObtiznostBota.TEZKA
+    ): StavSedma {
         if (stav.jeKonec) return stav
         val idx = stav.naTahu
 
@@ -1014,13 +1080,20 @@ object SedmaEngine {
 
         val mojeRuka = stav.ruceHracu[idx]
         if (mojeRuka.isEmpty()) return stav
+        val nahoda = Random(ziskejAktualniCasMs() xor (stav.cisloTahu.toLong() * 2654435761L))
+
+        if (obtiznost == ObtiznostBota.LEHKA) {
+            return provedTahSedmaLehka(stav, idx, nahoda)
+        }
+
+        val povaha = zjistiPovahuBota(stav.jmenaHracu.getOrElse(idx) { "" })
 
         // Dokud jsou v talonu karty, hraj čistou karbanickou taktiku s počítáním odehraných karet
         if (stav.lizaciBalicek.isNotEmpty()) {
-            return provedTahSFaziTalonu(stav)
+            return provedTahSFaziTalonu(stav, povaha)
         }
 
-        // Po dobrání talonu (poslední 4 štychy) dopočítej přesný Alpha-Beta Minimax až na konec hry
+        // Po dobrání talonu (poslední 4 štychy) dopočítej Alpha-Beta Minimax podle obtížnosti
         val povolene = zjistiPovoleneKarty(stav, idx)
         val unikatni = vyberUnikatniPodleHodnoty(povolene)
         val korenoveAkce = ArrayList<AkceBotaSedma>(unikatni.size + 1)
@@ -1042,21 +1115,23 @@ object SedmaEngine {
         val nevidene = VSECHNY_KARTY_BALICKU.filterNot { it in zname }
         val mujTym = stav.tymHrace(idx)
         val soucty = DoubleArray(korenoveAkce.size)
+        val jeMistr = obtiznost == ObtiznostBota.TEZKA
 
         if (stav.pocetHracu == 2) {
             // V duelu 1 na 1 po dobrání talonu jsou karty soupeře z počítání 100% jisté -> jediný přesný svět
             val presny = sestavSimKoncovky(stav, idx, mojeRuka, nevidene)
+            val rozpocet1v1 = if (jeMistr) 100_000 else 48
             for ((aIdx, akce) in korenoveAkce.withIndex()) {
                 val poAkci = when (akce) {
                     is AkceBotaSedma.PustitStych -> simUzavriKoncovku(presny)
                     is AkceBotaSedma.ZahratKartu -> simZahrajKoncovku(presny, akce.karta)
                 }
-                val citac = CitacUzluSedma(100_000)
+                val citac = CitacUzluSedma(rozpocet1v1)
                 soucty[aIdx] = alphaBetaKoncovka(poAkci, Int.MIN_VALUE / 2, Int.MAX_VALUE / 2, mujTym, citac).toDouble()
             }
         } else {
-            val pocetSvetu = 24
-            val nahoda = Random(ziskejAktualniCasMs() xor (stav.cisloTahu.toLong() * 2654435761L))
+            val pocetSvetu = if (jeMistr) 32 else 6
+            val rozpocet4H = if (jeMistr) 10_000 else 120
             val michaci = nevidene.toMutableList()
             repeat(pocetSvetu) {
                 michaci.shuffle(nahoda)
@@ -1066,7 +1141,7 @@ object SedmaEngine {
                         is AkceBotaSedma.PustitStych -> simUzavriKoncovku(svet)
                         is AkceBotaSedma.ZahratKartu -> simZahrajKoncovku(svet, akce.karta)
                     }
-                    val citac = CitacUzluSedma(8_000)
+                    val citac = CitacUzluSedma(rozpocet4H)
                     soucty[aIdx] += alphaBetaKoncovka(poAkci, Int.MIN_VALUE / 2, Int.MAX_VALUE / 2, mujTym, citac).toDouble()
                 }
             }

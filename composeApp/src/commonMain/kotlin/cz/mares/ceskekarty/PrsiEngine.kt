@@ -793,8 +793,11 @@ object PrsiEngine {
         )
     }
 
-    fun provedTahBota(stav: StavPrsi): StavPrsi {
-        return PrsiBotAi.provedTah(stav)
+    fun provedTahBota(
+        stav: StavPrsi,
+        obtiznost: ObtiznostBota = ObtiznostBota.TEZKA
+    ): StavPrsi {
+        return PrsiBotAi.provedTah(stav, obtiznost)
     }
 
     fun vyhodnotVysledek(stav: StavPrsi): VysledekPartie {

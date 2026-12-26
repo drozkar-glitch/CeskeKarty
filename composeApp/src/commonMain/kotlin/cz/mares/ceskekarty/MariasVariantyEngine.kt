@@ -365,13 +365,33 @@ object MariasVariantyEngine {
 
     private fun ohodnotStropRukyProDrazbu(
         ruka: List<Karta>,
-        variantaPravidel: VariantaPravidel
+        variantaPravidel: VariantaPravidel,
+        obtiznost: ObtiznostBota = ObtiznostBota.TEZKA,
+        povaha: PovahaBota = PovahaBota.ROZVAZNY_TAKTIK
     ): ZavazekMariase? {
+        if (obtiznost == ObtiznostBota.LEHKA) {
+            for (barva in BarvaKarty.entries) {
+                val trumfy = ruka.filter { it.barva == barva }
+                if (trumfy.size >= 5 && Karta(barva, HodnotaKarty.R7) in ruka) {
+                    return ZavazekMariase.HRA_A_SEDMA
+                }
+                if (trumfy.size >= 4) {
+                    return ZavazekMariase.HRA
+                }
+            }
+            return null
+        }
+
         if (jeRukaNaDurch(ruka)) return ZavazekMariase.DURCH
         if (jeRukaNaBetl(ruka)) return ZavazekMariase.BETL
 
         var nejlepsi: ZavazekMariase? = null
         val pocetSedemCelkem = ruka.count { it.hodnota == HodnotaKarty.R7 }
+        val posunPovahy = when (povaha) {
+            PovahaBota.ODVAZNY_STRELEC -> -3
+            PovahaBota.OPATRNY_OBRANCE -> 4
+            PovahaBota.ROZVAZNY_TAKTIK -> 0
+        }
 
         for (barva in BarvaKarty.entries) {
             val trumfy = ruka.filter { it.barva == barva }
@@ -409,20 +429,25 @@ object MariasVariantyEngine {
             val odhadProSto = odhadKaret + zapocitanaHlaskaSto
             val odhadProHru = odhadKaret + hl40 + pocetHl20 * 20
 
+            val smiOdvaznouHospodskou7 = variantaPravidel == VariantaPravidel.HOSPODSKA &&
+                obtiznost == ObtiznostBota.TEZKA &&
+                povaha == PovahaBota.ODVAZNY_STRELEC &&
+                trumfy.size == 4 && maTrumf7 && trumfBody == 2 && vedlejsiEsa >= 1
+
             val kandidat = when {
-                trumfy.size >= 5 && maTrumf7 && pocetSedemCelkem >= 2 && nejdelsiPomocna7 >= 4 && zapocitanaHlaskaSto > 0 && odhadProSto >= 106 ->
+                trumfy.size >= 5 && maTrumf7 && pocetSedemCelkem >= 2 && nejdelsiPomocna7 >= 4 && zapocitanaHlaskaSto > 0 && odhadProSto >= 106 + posunPovahy ->
                     ZavazekMariase.STO_A_DVE_SEDMY
-                trumfy.size >= 5 && maTrumf7 && pocetSedemCelkem >= 2 && nejdelsiPomocna7 >= 4 && odhadProHru >= 88 ->
+                trumfy.size >= 5 && maTrumf7 && pocetSedemCelkem >= 2 && nejdelsiPomocna7 >= 4 && odhadProHru >= 88 + posunPovahy ->
                     ZavazekMariase.HRA_A_DVE_SEDMY
-                trumfy.size >= 5 && maTrumf7 && (variantaPravidel == VariantaPravidel.HOSPODSKA || zapocitanaHlaskaSto > 0) && odhadProSto >= 102 ->
+                trumfy.size >= 5 && maTrumf7 && (variantaPravidel == VariantaPravidel.HOSPODSKA || zapocitanaHlaskaSto > 0) && odhadProSto >= 102 + posunPovahy ->
                     ZavazekMariase.STO_A_SEDMA
-                trumfy.size >= 4 && (variantaPravidel == VariantaPravidel.HOSPODSKA || zapocitanaHlaskaSto > 0) && odhadProSto >= 98 ->
+                trumfy.size >= 4 && (variantaPravidel == VariantaPravidel.HOSPODSKA || zapocitanaHlaskaSto > 0) && odhadProSto >= 98 + posunPovahy ->
                     ZavazekMariase.STO
-                trumfy.size >= 5 && maTrumf7 && odhadProHru >= 76 ->
+                (trumfy.size >= 5 && maTrumf7 && odhadProHru >= 76 + posunPovahy) || smiOdvaznouHospodskou7 ->
                     ZavazekMariase.HRA_A_SEDMA
-                trumfy.size >= 4 && odhadProHru >= 66 ->
+                trumfy.size >= 4 && odhadProHru >= 66 + posunPovahy ->
                     ZavazekMariase.HRA
-                variantaPravidel == VariantaPravidel.HOSPODSKA && trumfy.size >= 4 && odhadProHru >= 62 ->
+                variantaPravidel == VariantaPravidel.HOSPODSKA && trumfy.size >= 4 && odhadProHru >= 62 + posunPovahy ->
                     ZavazekMariase.HRA
                 else -> null
             }
@@ -434,7 +459,10 @@ object MariasVariantyEngine {
         return nejlepsi
     }
 
-    fun provedTahDrazbyBota(stav: StavMarias): StavMarias {
+    fun provedTahDrazbyBota(
+        stav: StavMarias,
+        obtiznost: ObtiznostBota = ObtiznostBota.TEZKA
+    ): StavMarias {
         val idx = stav.naTahu
         val povolene = zjistiPovoleneNabidkyDrazby(stav, idx)
         if (povolene.isEmpty()) {
@@ -442,7 +470,8 @@ object MariasVariantyEngine {
         }
         val vp = stav.variantaPravidel
         val ruka = stav.ruceHracu.getOrNull(idx) ?: return provedNabidkuDrazby(stav, idx, null)
-        val strop = ohodnotStropRukyProDrazbu(ruka, vp)
+        val povaha = zjistiPovahuBota(stav.jmenaHracu.getOrElse(idx) { "" })
+        val strop = ohodnotStropRukyProDrazbu(ruka, vp, obtiznost, povaha)
             ?: return provedNabidkuDrazby(stav, idx, null)
 
         val dosazitelne = povolene.filter { it.vahaProPravidla(vp) <= strop.vahaProPravidla(vp) }
@@ -450,7 +479,20 @@ object MariasVariantyEngine {
             return provedNabidkuDrazby(stav, idx, null)
         }
 
-        return provedNabidkuDrazby(stav, idx, dosazitelne.first())
+        // Hospodský dražební blaf Mistra: s listem na Stovku/Betl/Durch projde v dražbě klidně přes falešnou Hru a sedmu,
+        // kterou po vzetí talonu přehodí na svůj skutečný vyšší závazek.
+        val prvniMozna = dosazitelne.first()
+        if (vp == VariantaPravidel.HOSPODSKA &&
+            obtiznost == ObtiznostBota.TEZKA &&
+            prvniMozna == ZavazekMariase.HRA_A_SEDMA &&
+            strop in setOf(ZavazekMariase.STO, ZavazekMariase.BETL, ZavazekMariase.DURCH) &&
+            povaha == PovahaBota.OPATRNY_OBRANCE &&
+            strop in dosazitelne
+        ) {
+            return provedNabidkuDrazby(stav, idx, strop)
+        }
+
+        return provedNabidkuDrazby(stav, idx, prvniMozna)
     }
 
     fun zvolTrumfPoDrazbeBot(stav: StavMarias): StavMarias {
@@ -470,6 +512,8 @@ object MariasVariantyEngine {
         }
 
         val povoleneBarvy = zjistiPovoleneTrumfyPoDrazbe(stav)
+        // Pokud hráč vydražil v hospodském režimu Hru a sedmu jako dražební blaf bez trumfové 7 v ruce,
+        // po talonu přejde na Stovku, pokud ji unese.
         val nejlepsiBarva = povoleneBarvy.maxByOrNull { b ->
             val vBarve = ruka12.filter { it.barva == b }
             val hl40 = if (
@@ -481,7 +525,16 @@ object MariasVariantyEngine {
             vBarve.size * 14 + vBarve.sumOf { it.hodnota.silaMarias } + hl40 + ma7 + cerveneBonus
         } ?: povoleneBarvy.first()
 
-        return MariasEngine.zvolTrumfNeboHruBezTrumfu(stav, nejlepsiBarva, false, vydrazeno)
+        val cilovyZavazek = if (vp == VariantaPravidel.HOSPODSKA &&
+            vydrazeno == ZavazekMariase.HRA_A_SEDMA &&
+            Karta(nejlepsiBarva, HodnotaKarty.R7) !in ruka12
+        ) {
+            ZavazekMariase.STO
+        } else {
+            vydrazeno
+        }
+
+        return MariasEngine.zvolTrumfNeboHruBezTrumfu(stav, nejlepsiBarva, false, cilovyZavazek)
     }
 
     fun vyhodnotSlozenouDrazbu(stav: StavMarias): VyuctovaniMariase {

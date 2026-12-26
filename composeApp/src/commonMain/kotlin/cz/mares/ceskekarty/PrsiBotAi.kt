@@ -337,7 +337,12 @@ internal object PrsiBotAi {
         return ostrovy
     }
 
-    private fun ohodnotSimStav(sim: SimStavPrsi, idxBota: Int, zbyvaHloubka: Int): Int {
+    private fun ohodnotSimStav(
+        sim: SimStavPrsi,
+        idxBota: Int,
+        zbyvaHloubka: Int,
+        povaha: PovahaBota = PovahaBota.ROZVAZNY_TAKTIK
+    ): Int {
         val poradiIdx = sim.poradiDohrani.indexOf(idxBota)
         if (poradiIdx == 0) {
             return if (sim.jeKonec) 5200 + zbyvaHloubka * 90 else 4400 + zbyvaHloubka * 70
@@ -374,13 +379,33 @@ internal object PrsiBotAi {
         val ostrovy = spoctiOstrovyVRuce(bezSvrsku)
         val volneNepropojeneOstrovy = (ostrovy - 1 - svrsky).coerceAtLeast(0)
 
+        val bonusDrzenehoSvrsku = when (povaha) {
+            PovahaBota.OPATRNY_OBRANCE -> 100
+            PovahaBota.ODVAZNY_STRELEC -> 68
+            PovahaBota.ROZVAZNY_TAKTIK -> 82
+        }
+        val bonusDrzeneSedmy = when (povaha) {
+            PovahaBota.OPATRNY_OBRANCE -> 56
+            PovahaBota.ODVAZNY_STRELEC -> 28
+            PovahaBota.ROZVAZNY_TAKTIK -> 40
+        }
+        val bonusUtokuSedmou = when (povaha) {
+            PovahaBota.ODVAZNY_STRELEC -> 142
+            PovahaBota.OPATRNY_OBRANCE -> 98
+            PovahaBota.ROZVAZNY_TAKTIK -> 115
+        }
+
         var skore = (minSouperKaret - mojeRuka.size) * 145 - mojeRuka.size * 55 - mojeTrestne * 2
         skore -= volneNepropojeneOstrovy * 72
-        skore += svrsky * 82
+        skore += svrsky * bonusDrzenehoSvrsku
 
         for (k in bezSvrsku) {
             if (k.hodnota == HodnotaKarty.R7) {
-                skore += if (sim.variantaPravidel == VariantaPravidel.HOSPODSKA && k.barva == BarvaKarty.CERVENE) 64 else 40
+                skore += if (sim.variantaPravidel == VariantaPravidel.HOSPODSKA && k.barva == BarvaKarty.CERVENE) {
+                    bonusDrzeneSedmy + 24
+                } else {
+                    bonusDrzeneSedmy
+                }
             } else if (k.hodnota == HodnotaKarty.ESO) {
                 skore += 32
             }
@@ -405,8 +430,8 @@ internal object PrsiBotAi {
                 skore += 45
             }
         } else {
-            if (sim.aktivniSedmyPocet > 0) skore += sim.aktivniSedmyPocet * 115
-            if (sim.aktivniEsoStoji) skore += 70
+            if (sim.aktivniSedmyPocet > 0) skore += sim.aktivniSedmyPocet * bonusUtokuSedmou
+            if (sim.aktivniEsoStoji) skore += if (povaha == PovahaBota.ODVAZNY_STRELEC) 85 else 70
         }
 
         return skore
@@ -449,13 +474,14 @@ internal object PrsiBotAi {
         alfaPuv: Int,
         betaPuv: Int,
         idxBota: Int,
-        citac: CitacUzluPrsi
+        citac: CitacUzluPrsi,
+        povaha: PovahaBota
     ): Int {
         if (sim.jeKonec || hloubka <= 0 || citac.zbyva <= 0) {
-            return ohodnotSimStav(sim, idxBota, hloubka)
+            return ohodnotSimStav(sim, idxBota, hloubka, povaha)
         }
         if (idxBota in sim.poradiDohrani && sim.posledniPraveDohrany != idxBota) {
-            return ohodnotSimStav(sim, idxBota, hloubka)
+            return ohodnotSimStav(sim, idxBota, hloubka, povaha)
         }
         citac.zbyva--
 
@@ -472,7 +498,7 @@ internal object PrsiBotAi {
                     is AkceBotaPrsi.ZahratKartu -> simZahrajKartu(sim, akce.karta, akce.barvaSvrskem)
                     is AkceBotaPrsi.ZvolitBarvu -> sim
                 }
-                val h = alphaBetaPrsi(dalsi, hloubka - 1, alfa, beta, idxBota, citac)
+                val h = alphaBetaPrsi(dalsi, hloubka - 1, alfa, beta, idxBota, citac, povaha)
                 if (h > nej) nej = h
                 if (nej > alfa) alfa = nej
                 if (alfa >= beta) break
@@ -486,7 +512,7 @@ internal object PrsiBotAi {
                     is AkceBotaPrsi.ZahratKartu -> simZahrajKartu(sim, akce.karta, akce.barvaSvrskem)
                     is AkceBotaPrsi.ZvolitBarvu -> sim
                 }
-                val h = alphaBetaPrsi(dalsi, hloubka - 1, alfa, beta, idxBota, citac)
+                val h = alphaBetaPrsi(dalsi, hloubka - 1, alfa, beta, idxBota, citac, povaha)
                 if (h < nej) nej = h
                 if (nej < beta) beta = nej
                 if (alfa >= beta) break
@@ -538,10 +564,59 @@ internal object PrsiBotAi {
         )
     }
 
-    fun provedTah(stav: StavPrsi): StavPrsi {
+    private fun provedTahLehka(stav: StavPrsi, idx: Int, nahoda: Random): StavPrsi {
+        val mojeRuka = stav.ruceHracu[idx]
+        if (stav.cekaNaVolbuBarvy) {
+            val nejBarva = BarvaKarty.entries.maxByOrNull { b ->
+                mojeRuka.count { it.barva == b && it.hodnota != HodnotaKarty.SVRSEK }
+            } ?: BarvaKarty.entries[nahoda.nextInt(BarvaKarty.entries.size)]
+            val zvolena = if (nahoda.nextInt(100) < 30) {
+                BarvaKarty.entries[nahoda.nextInt(BarvaKarty.entries.size)]
+            } else {
+                nejBarva
+            }
+            return PrsiEngine.potvrdVolbuBarvySvrskem(stav, zvolena)
+        }
+
+        val povolene = PrsiEngine.zjistiPovoleneKarty(stav, idx)
+        if (povolene.isEmpty()) {
+            return PrsiEngine.lizniNeboStuj(stav, idx)
+        }
+        if (mojeRuka.size == 1 && povolene.size == 1) {
+            val posledni = povolene.first()
+            val barva = if (posledni.hodnota == HodnotaKarty.SVRSEK) posledni.barva else null
+            return PrsiEngine.zahrajKartu(stav, idx, posledni, barva)
+        }
+
+        val vybrana = if (nahoda.nextInt(100) < 42) {
+            povolene[nahoda.nextInt(povolene.size)]
+        } else {
+            povolene.firstOrNull { it.hodnota != HodnotaKarty.SVRSEK && it.hodnota != HodnotaKarty.R7 }
+                ?: povolene[nahoda.nextInt(povolene.size)]
+        }
+        val barvaSvrsku = if (vybrana.hodnota == HodnotaKarty.SVRSEK) {
+            val zbytek = mojeRuka.filterNot { it == vybrana }
+            BarvaKarty.entries.maxByOrNull { b -> zbytek.count { it.barva == b } } ?: vybrana.barva
+        } else {
+            null
+        }
+        return PrsiEngine.zahrajKartu(stav, idx, vybrana, barvaSvrsku)
+    }
+
+    fun provedTah(
+        stav: StavPrsi,
+        obtiznost: ObtiznostBota = ObtiznostBota.TEZKA
+    ): StavPrsi {
         if (stav.jeKonec) return stav
         val idx = stav.naTahu
         val mojeRuka = stav.ruceHracu[idx]
+        val nahoda = Random(ziskejAktualniCasMs() xor (stav.cisloTahu.toLong() * 2654435761L))
+
+        if (obtiznost == ObtiznostBota.LEHKA) {
+            return provedTahLehka(stav, idx, nahoda)
+        }
+
+        val povaha = zjistiPovahuBota(stav.jmenaHracu.getOrElse(idx) { "" })
 
         val zname = HashSet<Karta>(32)
         zname.addAll(mojeRuka)
@@ -600,22 +675,29 @@ internal object PrsiBotAi {
             return aplikujKorenovouAkci(stav, idx, korenoveAkce.first())
         }
 
-        val pocetSvetu = 22
-        val hloubka = if (stav.pocetHracu == 2 && mojeRuka.size <= 4) 6 else 5
-        val rozpocetNaAkci = 420
-        val nahoda = Random(ziskejAktualniCasMs() xor (stav.cisloTahu.toLong() * 2654435761L))
+        val jeMistr = obtiznost == ObtiznostBota.TEZKA
+        val pocetSvetu = if (jeMistr) 28 else 8
+        val hloubka = if (jeMistr) {
+            if (stav.pocetHracu == 2 && mojeRuka.size <= 5) 7
+            else if (mojeRuka.size <= 4) 6
+            else 5
+        } else {
+            3
+        }
+        val rozpocetNaAkci = if (jeMistr) 560 else 140
         val michaci = nevideneKarty.toMutableList()
         val souctySkore = DoubleArray(korenoveAkce.size)
 
         val dalsiIdx = PrsiEngine.najdiDalsihoAktivnihoHrace(idx, stav.pocetHracu, stav.ruceHracu, stav.poradiDohrani)
-        val maskaDalsiho = stav.chybejiciBarvyMaska.getOrElse(dalsiIdx) { 0 }
+        val maskaDalsiho = if (jeMistr) stav.chybejiciBarvyMaska.getOrElse(dalsiIdx) { 0 } else 0
 
         repeat(pocetSvetu) {
             var vybranySim: SimStavPrsi? = null
-            for (pokus in 0 until 3) {
+            val maxPokusuMasky = if (jeMistr) 4 else 1
+            for (pokus in 0 until maxPokusuMasky) {
                 michaci.shuffle(nahoda)
                 val simKandidat = sestavSimSvet(stav, idx, michaci)
-                if (pokus == 2) {
+                if (pokus == maxPokusuMasky - 1 || !jeMistr) {
                     vybranySim = simKandidat
                     break
                 }
@@ -679,7 +761,8 @@ internal object PrsiBotAi {
                     alfaPuv = Int.MIN_VALUE / 2,
                     betaPuv = Int.MAX_VALUE / 2,
                     idxBota = idx,
-                    citac = citac
+                    citac = citac,
+                    povaha = povaha
                 )
                 souctySkore[aIdx] += hodnota.toDouble()
             }
@@ -694,8 +777,14 @@ internal object PrsiBotAi {
                 is AkceBotaPrsi.ZahratKartu -> akce.barvaSvrskem ?: akce.karta.barva
                 is AkceBotaPrsi.LiznoutNeboStat -> stav.aktualniPlatnaBarva
             }
-            val vyhladoveniBonus = (6 - nevideneVBarve[cilovaBarva.ordinal]).coerceAtLeast(0) * 8.0 +
-                if ((maskaDalsiho and (1 shl cilovaBarva.ordinal)) != 0) 18.0 else 0.0
+            val vyhladoveniBonus = if (jeMistr) {
+                val dalsiMaJednu = stav.ruceHracu.getOrNull(dalsiIdx)?.size == 1
+                val vahaMasky = if (dalsiMaJednu) 42.0 else 22.0
+                (6 - nevideneVBarve[cilovaBarva.ordinal]).coerceAtLeast(0) * 9.0 +
+                    if ((maskaDalsiho and (1 shl cilovaBarva.ordinal)) != 0) vahaMasky else 0.0
+            } else {
+                0.0
+            }
             val celkem = prumer + vyhladoveniBonus
             if (celkem > nejCelkem) {
                 nejCelkem = celkem

@@ -106,6 +106,7 @@ fun App() {
         var dostupnaDenniOdmena by remember { mutableStateOf(muzeVyzvednoutDenniOdmenu()) }
         var dostupnaCisarskaPodpora by remember { mutableStateOf(muzeAktivovatCisarskouPodporu()) }
         var vybranaPravidla by remember { mutableStateOf(nactiVychoziVariantuPravidel()) }
+        var vybranaObtiznostBota by remember { mutableStateOf(nactiVychoziObtiznostBota()) }
         var zpravaPoSmazaniUctu by remember { mutableStateOf("") }
 
         var vybranyOfflineKonfig by remember { mutableStateOf<KonfiguraceOfflineHry?>(null) }
@@ -114,6 +115,11 @@ fun App() {
         fun nastavVariantuPravidel(nova: VariantaPravidel) {
             vybranaPravidla = nova
             ulozVychoziVariantuPravidel(nova)
+        }
+
+        fun nastavObtiznostBota(nova: ObtiznostBota) {
+            vybranaObtiznostBota = nova
+            ulozVychoziObtiznostBota(nova)
         }
 
         fun obnovStavUctuAMesce() {
@@ -188,6 +194,8 @@ fun App() {
                     VyberTreninkuObrazovka(
                         vybranaVarianta = vybranaPravidla,
                         onZmenaVarianty = { nastavVariantuPravidel(it) },
+                        vybranaObtiznost = vybranaObtiznostBota,
+                        onZmenaObtiznosti = { nastavObtiznostBota(it) },
                         onZpet = {
                             obnovStavUctuAMesce()
                             aktualniObrazovka = ObrazovkaHerny.DOMOV
@@ -249,19 +257,22 @@ fun App() {
                     TournamentHallScreen(
                         vybranaVarianta = vybranaPravidla,
                         onZmenaVarianty = { nastavVariantuPravidel(it) },
+                        vybranaObtiznostBota = vybranaObtiznostBota,
+                        onZmenaObtiznostiBota = { nastavObtiznostBota(it) },
                         onZpet = {
                             obnovStavUctuAMesce()
                             aktualniObrazovka = ObrazovkaHerny.DOMOV
                         },
                         onUcetNeboMesecZmenen = { obnovStavUctuAMesce() },
-                        onSpustitOfflinePohar = { typ, varianta ->
+                        onSpustitOfflinePohar = { typ, varianta, obtiznost ->
                             vybranyOfflineKonfig = KonfiguraceOfflineHry(
                                 typHry = typ,
                                 pocetHracu = typ.povolenePoctyHracu.first(),
                                 variantaPravidel = varianta,
                                 jeOfflinePohar = true,
                                 celkemRozdani = 3,
-                                rezimMariase = RezimMariase.VOLENY
+                                rezimMariase = RezimMariase.VOLENY,
+                                obtiznostBota = obtiznost
                             )
                             aktivniOnlineStul = null
                             aktualniObrazovka = ObrazovkaHerny.HERNI_STUL
@@ -1035,9 +1046,85 @@ private fun ZahlaviPodobrazovky(nadpis: String, onZpet: () -> Unit) {
 }
 
 @Composable
+private fun PrepinacObtiznostiBotaPanel(
+    vybrana: ObtiznostBota,
+    onZmena: (ObtiznostBota) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xD9082916))
+            .border(1.2.dp, Color(0x99D4AF37), RoundedCornerShape(14.dp))
+            .padding(12.dp)
+    ) {
+        Text(
+            text = "Obtížnost botů a odměna v tereziánech:",
+            color = Color(0xFFFFD54F),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Spacer(modifier = Modifier.height(7.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            for (obt in ObtiznostBota.entries) {
+                val aktivni = vybrana == obt
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (aktivni) Color(0xFFD4AF37) else Color(0xFF194D2F))
+                        .border(
+                            width = if (aktivni) 1.5.dp else 1.dp,
+                            color = if (aktivni) Color(0xFFFFF59D) else Color(0x55D4AF37),
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable {
+                            jemnaHaptika()
+                            onZmena(obt)
+                        }
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "${obt.ikona} ${obt.kratkyNazev}",
+                        color = if (aktivni) Color(0xFF072312) else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${obt.podtitul} • ${obt.procentaVyhry} %",
+                        color = if (aktivni) Color(0xFF133B22) else Color(0xFFB9F6CA),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = vybrana.popisVyberu,
+            color = Color(0xFFB9F6CA),
+            fontSize = 11.sp,
+            lineHeight = 15.sp
+        )
+    }
+}
+
+@Composable
 private fun VyberTreninkuObrazovka(
     vybranaVarianta: VariantaPravidel,
     onZmenaVarianty: (VariantaPravidel) -> Unit,
+    vybranaObtiznost: ObtiznostBota,
+    onZmenaObtiznosti: (ObtiznostBota) -> Unit,
     onZpet: () -> Unit,
     onSpustitOffline: (KonfiguraceOfflineHry) -> Unit
 ) {
@@ -1052,6 +1139,12 @@ private fun VyberTreninkuObrazovka(
         PrepinacPravidelPanel(
             vybrana = vybranaVarianta,
             onZmena = onZmenaVarianty
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        PrepinacObtiznostiBotaPanel(
+            vybrana = vybranaObtiznost,
+            onZmena = onZmenaObtiznosti
         )
         Spacer(modifier = Modifier.height(12.dp))
 
@@ -1123,7 +1216,8 @@ private fun VyberTreninkuObrazovka(
                                                 typHry = TypHry.MARIAS,
                                                 pocetHracu = rezim.pocetHracu,
                                                 variantaPravidel = vybranaVarianta,
-                                                rezimMariase = rezim
+                                                rezimMariase = rezim,
+                                                obtiznostBota = vybranaObtiznost
                                             )
                                         )
                                     },
@@ -1154,7 +1248,8 @@ private fun VyberTreninkuObrazovka(
                                         typHry = TypHry.MARIAS,
                                         pocetHracu = RezimMariase.LIZACI.pocetHracu,
                                         variantaPravidel = vybranaVarianta,
-                                        rezimMariase = RezimMariase.LIZACI
+                                        rezimMariase = RezimMariase.LIZACI,
+                                        obtiznostBota = vybranaObtiznost
                                     )
                                 )
                             },
@@ -1196,7 +1291,8 @@ private fun VyberTreninkuObrazovka(
                                         KonfiguraceOfflineHry(
                                             typHry = typ,
                                             pocetHracu = pocet,
-                                            variantaPravidel = vybranaVarianta
+                                            variantaPravidel = vybranaVarianta,
+                                            obtiznostBota = vybranaObtiznost
                                         )
                                     )
                                 },
@@ -1806,6 +1902,10 @@ private fun PravidlaObrazovka(
         BlokPravidel(
             nadpis = "Volba pravidel: Hospodská vs. Svazová",
             text = "Před spuštěním tréninku, při zakládání živého online stolu i v turnajích platí Hospodská nebo Svazová (klasická soutěžní) pravidla. Zvolená varianta je vždy viditelná na štítku u každého stolu i turnaje."
+        )
+        BlokPravidel(
+            nadpis = "Obtížnost botů, osobnosti a odměny v tréninku",
+            text = "Při offline hře proti botům (Trénink i Tréninkový pohár) si volíš ze 3 úrovní obtížnosti, kterým odpovídá i výše odměny v tereziánech:\n• 🌱 Lehká (Učedník — výhra 35 %, prohra 50 %): Boti nepočítají odehrané karty ani koncovky a nechystají pasti — klidný režim na naučení pravidel.\n• 🍺 Střední (Karbaník — výhra 70 %, prohra 75 %): Svižná hospodská hra se základním počítáním karet, kratším Minimaxem a povahami jednotlivých botů.\n• 👑 Těžká (Mistr — výhra 115 %, prohra 100 %): Plný Monte Carlo + Minimax až do koncovky, souhra a mazání obrany, ostré fleky až po Kalhoty (32×) i hospodský blaf. Jednotliví boti mají navíc vlastní povahu (odvážní střelci Pepa, Franta a Venca; rozvážní taktikové Karel, Honza a Standa; opatrní obránci Vašek, Tonda a Lojza). Ve večerních online turnajích hrají turnajoví boti vždy na úrovni Mistr."
         )
         BlokPravidel(
             nadpis = "Turnajová síň a denní rozvrh s pavoukem",

@@ -28,6 +28,69 @@ enum class VariantaPravidel(
     }
 }
 
+enum class ObtiznostBota(
+    val kod: String,
+    val ikona: String,
+    val kratkyNazev: String,
+    val podtitul: String,
+    val stitekUStolu: String,
+    val procentaVyhry: Int,
+    val procentaZtraty: Int,
+    val popisVyberu: String
+) {
+    LEHKA(
+        kod = "LEHKA",
+        ikona = "🌱",
+        kratkyNazev = "Lehká",
+        podtitul = "Učedník",
+        stitekUStolu = "UČEDNÍK",
+        procentaVyhry = 35,
+        procentaZtraty = 50,
+        popisVyberu = "Učedník (výhra 35 % • prohra 50 %): Boti nepočítají odehrané karty ani koncovky a nechystají pasti — klidná hra na naučení pravidel."
+    ),
+    STREDNI(
+        kod = "STREDNI",
+        ikona = "🍺",
+        kratkyNazev = "Střední",
+        podtitul = "Karbaník",
+        stitekUStolu = "KARBANÍK",
+        procentaVyhry = 70,
+        procentaZtraty = 75,
+        popisVyberu = "Karbaník (výhra 70 % • prohra 75 %): Svižná hospodská hra se základním počítáním karet, kratším Minimaxem a povahami jednotlivých botů."
+    ),
+    TEZKA(
+        kod = "TEZKA",
+        ikona = "👑",
+        kratkyNazev = "Těžká",
+        podtitul = "Mistr",
+        stitekUStolu = "MISTR",
+        procentaVyhry = 115,
+        procentaZtraty = 100,
+        popisVyberu = "Mistr (výhra 115 % • prohra 100 %): Plný Monte Carlo + Minimax až do koncovky, souhra a markování obrany, ostré fleky i hospodský blaf."
+    );
+
+    fun prepocitejZmenuTerezianu(surovaZmena: Int): Int {
+        if (surovaZmena == 0) return 0
+        return if (surovaZmena > 0) {
+            ((surovaZmena * procentaVyhry + 50) / 100).coerceAtLeast(1)
+        } else {
+            val absolutni = ((-surovaZmena) * procentaZtraty + 50) / 100
+            -absolutni.coerceAtLeast(1)
+        }
+    }
+
+    fun prepocitejKauci(surovaKauce: Int): Int {
+        if (surovaKauce <= 0) return 0
+        return ((surovaKauce * procentaZtraty + 50) / 100).coerceAtLeast(1)
+    }
+
+    companion object {
+        fun dleKodu(kod: String): ObtiznostBota {
+            return entries.firstOrNull { it.kod.equals(kod.trim(), ignoreCase = true) } ?: STREDNI
+        }
+    }
+}
+
 enum class RezimMariase(
     val kod: String,
     val tlacitkoNazev: String,

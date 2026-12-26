@@ -53,9 +53,11 @@ import kotlinx.coroutines.launch
 fun TournamentHallScreen(
     vybranaVarianta: VariantaPravidel,
     onZmenaVarianty: (VariantaPravidel) -> Unit,
+    vybranaObtiznostBota: ObtiznostBota = ObtiznostBota.STREDNI,
+    onZmenaObtiznostiBota: (ObtiznostBota) -> Unit = {},
     onZpet: () -> Unit,
     onUcetNeboMesecZmenen: () -> Unit,
-    onSpustitOfflinePohar: (TypHry, VariantaPravidel) -> Unit,
+    onSpustitOfflinePohar: (TypHry, VariantaPravidel, ObtiznostBota) -> Unit,
     onVstoupitDoZapasuTurnaje: (OnlineStul) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -449,6 +451,43 @@ fun TournamentHallScreen(
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(7.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (obt in ObtiznostBota.entries) {
+                    val aktObt = vybranaObtiznostBota == obt
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (aktObt) Color(0xFFD4AF37) else Color(0xFF154328))
+                            .border(
+                                width = if (aktObt) 1.3.dp else 0.8.dp,
+                                color = if (aktObt) Color(0xFFFFF59D) else Color(0x55D4AF37),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .clickable {
+                                jemnaHaptika()
+                                onZmenaObtiznostiBota(obt)
+                            }
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${obt.ikona} ${obt.podtitul} (${obt.procentaVyhry}%)",
+                            color = if (aktObt) Color(0xFF072312) else Color.White,
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -458,7 +497,7 @@ fun TournamentHallScreen(
                     Button(
                         onClick = {
                             jemnaHaptika()
-                            onSpustitOfflinePohar(typ, vybranaVarianta)
+                            onSpustitOfflinePohar(typ, vybranaVarianta, vybranaObtiznostBota)
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp),

@@ -1101,8 +1101,11 @@ object MariasEngine {
         )
     }
 
-    fun provedTahBota(stav: StavMarias): StavMarias {
-        return MariasBotAi.provedTah(stav)
+    fun provedTahBota(
+        stav: StavMarias,
+        obtiznost: ObtiznostBota = ObtiznostBota.TEZKA
+    ): StavMarias {
+        return MariasBotAi.provedTah(stav, obtiznost)
     }
 
     internal fun spoctiJednotkyForhonta(
