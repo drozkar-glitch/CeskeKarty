@@ -49,6 +49,25 @@ internal object PrsiBotAi {
     private fun povoleneKartySim(sim: SimStavPrsi, hrac: Int): List<Karta> {
         val ruka = sim.ruce[hrac]
         if (ruka.isEmpty() || hrac in sim.poradiDohrani) return emptyList()
+        if (sim.variantaPravidel == VariantaPravidel.HOSPODSKA &&
+            sim.posledniPraveDohrany in 0 until sim.pocetHracu &&
+            sim.posledniPraveDohrany in sim.poradiDohrani &&
+            !PrsiEngine.maPokracovatDohravani(
+                variantaPravidel = sim.variantaPravidel,
+                pocetHracu = sim.pocetHracu,
+                ruce = sim.ruce,
+                poradiDohrani = sim.poradiDohrani,
+                ziviHraci = sim.ziviHraci
+            )
+        ) {
+            if (CERVENA_SEDMA !in ruka) return emptyList()
+            val pasuje = sim.aktivniSedmyPocet > 0 ||
+                (!sim.aktivniEsoStoji && (
+                    sim.platnaBarva == BarvaKarty.CERVENE ||
+                        sim.vrchniKarta.hodnota == HodnotaKarty.R7
+                    ))
+            return if (pasuje) listOf(CERVENA_SEDMA) else emptyList()
+        }
         if (sim.aktivniSedmyPocet > 0) {
             return ruka.filter { it.hodnota == HodnotaKarty.R7 }
         }
@@ -94,6 +113,25 @@ internal object PrsiBotAi {
             }
         }
         val noveRuce = sim.ruce.mapIndexed { i, r -> if (i == hrac) novaRuka else r }
+        if (sim.ruce[hrac].isEmpty() && novaRuka.isEmpty()) {
+            val novePoradi = sim.poradiDohrani + hrac
+            return SimStavPrsi(
+                pocetHracu = sim.pocetHracu,
+                variantaPravidel = sim.variantaPravidel,
+                ruce = noveRuce,
+                lizaci = sim.lizaci,
+                lizaciIdx = lIdx,
+                vrchniKarta = sim.vrchniKarta,
+                zvolenaBarvaSvrskem = sim.zvolenaBarvaSvrskem,
+                aktivniSedmyPocet = 0,
+                aktivniEsoStoji = false,
+                naTahu = dalsi,
+                poradiDohrani = novePoradi,
+                ziviHraci = sim.ziviHraci,
+                posledniPraveDohrany = -1,
+                jeKonec = true
+            )
+        }
         val konecPoLiznuti = sim.poradiDohrani.isNotEmpty() &&
             !PrsiEngine.maPokracovatDohravani(
                 variantaPravidel = sim.variantaPravidel,
@@ -135,21 +173,41 @@ internal object PrsiBotAi {
         val noveRuce = sim.ruce.mapIndexed { i, r -> if (i == hrac) novaRuka else r }
         val novaZvolenaBarva = if (karta.hodnota == HodnotaKarty.SVRSEK) (barvaSvrskem ?: karta.barva) else null
 
+        if (sim.variantaPravidel == VariantaPravidel.HOSPODSKA &&
+            sim.aktivniEsoStoji &&
+            karta.hodnota == HodnotaKarty.ESO
+        ) {
+            val cekajiciVitez = (0 until sim.pocetHracu).firstOrNull {
+                it != hrac && it !in sim.poradiDohrani && sim.ruce[it].isEmpty()
+            }
+            if (cekajiciVitez != null) {
+                val novePoradi = sim.poradiDohrani + cekajiciVitez
+                return SimStavPrsi(
+                    pocetHracu = sim.pocetHracu,
+                    variantaPravidel = sim.variantaPravidel,
+                    ruce = noveRuce,
+                    lizaci = sim.lizaci,
+                    lizaciIdx = sim.lizaciIdx,
+                    vrchniKarta = karta,
+                    zvolenaBarvaSvrskem = null,
+                    aktivniSedmyPocet = 0,
+                    aktivniEsoStoji = false,
+                    naTahu = cekajiciVitez,
+                    poradiDohrani = novePoradi,
+                    ziviHraci = sim.ziviHraci,
+                    posledniPraveDohrany = -1,
+                    jeKonec = true
+                )
+            }
+        }
+
         val vracenyIdx = sim.posledniPraveDohrany
         if (sim.variantaPravidel == VariantaPravidel.HOSPODSKA &&
             vracenyIdx in 0 until sim.pocetHracu &&
             vracenyIdx in sim.poradiDohrani
         ) {
-            val pocetZbylychPredTahem = (0 until sim.pocetHracu).count {
-                it !in sim.poradiDohrani && sim.ruce[it].isNotEmpty()
-            }
-            val vraciCervenouSedmou = karta == CERVENA_SEDMA
-            val vraciPrebitimSedmyPoslednimu = pocetZbylychPredTahem <= 1 &&
-                sim.aktivniSedmyPocet > 0 &&
-                karta.hodnota == HodnotaKarty.R7
-
-            if (vraciCervenouSedmou || vraciPrebitimSedmyPoslednimu) {
-                val celkemSedem = if (karta.hodnota == HodnotaKarty.R7) sim.aktivniSedmyPocet + 1 else 1
+            if (karta == CERVENA_SEDMA) {
+                val celkemSedem = sim.aktivniSedmyPocet + 1
                 val kolikBere = (celkemSedem * 2).coerceAtLeast(4)
                 var lIdx = sim.lizaciIdx
                 val rukaVraceneho = ArrayList<Karta>(kolikBere)
@@ -208,7 +266,14 @@ internal object PrsiBotAi {
                 )
             }
 
-            if (pocetZbylychPredTahem <= 1) {
+            if (!PrsiEngine.maPokracovatDohravani(
+                    variantaPravidel = sim.variantaPravidel,
+                    pocetHracu = sim.pocetHracu,
+                    ruce = noveRuce,
+                    poradiDohrani = sim.poradiDohrani,
+                    ziviHraci = sim.ziviHraci
+                )
+            ) {
                 return SimStavPrsi(
                     pocetHracu = sim.pocetHracu,
                     variantaPravidel = sim.variantaPravidel,
@@ -232,6 +297,30 @@ internal object PrsiBotAi {
         val noveEso = karta.hodnota == HodnotaKarty.ESO
 
         if (novaRuka.isEmpty()) {
+            val aktivniPredTahem = (0 until sim.pocetHracu).count { it !in sim.poradiDohrani }
+            if (sim.variantaPravidel == VariantaPravidel.HOSPODSKA &&
+                karta.hodnota == HodnotaKarty.ESO &&
+                aktivniPredTahem == 2
+            ) {
+                val dalsi = dalsiAktivniSim(sim, hrac, noveRuce, sim.poradiDohrani)
+                return SimStavPrsi(
+                    pocetHracu = sim.pocetHracu,
+                    variantaPravidel = sim.variantaPravidel,
+                    ruce = noveRuce,
+                    lizaci = sim.lizaci,
+                    lizaciIdx = sim.lizaciIdx,
+                    vrchniKarta = karta,
+                    zvolenaBarvaSvrskem = null,
+                    aktivniSedmyPocet = 0,
+                    aktivniEsoStoji = true,
+                    naTahu = dalsi,
+                    poradiDohrani = sim.poradiDohrani,
+                    ziviHraci = sim.ziviHraci,
+                    posledniPraveDohrany = -1,
+                    jeKonec = false
+                )
+            }
+
             val novePoradi = if (hrac in sim.poradiDohrani) sim.poradiDohrani else (sim.poradiDohrani + hrac)
             val pokracovat = PrsiEngine.maPokracovatDohravani(
                 variantaPravidel = sim.variantaPravidel,
@@ -364,16 +453,17 @@ internal object PrsiBotAi {
         var minSouperKaret = 99
         var souperJednaKartaNaTahu = false
         for (p in 0 until sim.pocetHracu) {
-            if (p != idxBota && p !in sim.poradiDohrani && sim.ruce[p].isNotEmpty()) {
-                val sz = sim.ruce[p].size
+            if (p != idxBota && p !in sim.poradiDohrani) {
+                val sz = sim.ruce[p].size.coerceAtLeast(1)
                 if (sz < minSouperKaret) minSouperKaret = sz
-                if (sz == 1 && sim.naTahu == p && sim.aktivniSedmyPocet == 0 && !sim.aktivniEsoStoji) {
+                if (sim.ruce[p].size == 1 && sim.naTahu == p && sim.aktivniSedmyPocet == 0 && !sim.aktivniEsoStoji) {
                     souperJednaKartaNaTahu = true
                 }
             }
         }
         if (minSouperKaret == 99) minSouperKaret = 0
 
+        val efektivniMojeKarty = if (mojeRuka.isEmpty() && idxBota !in sim.poradiDohrani) 1 else mojeRuka.size
         val svrsky = mojeRuka.count { it.hodnota == HodnotaKarty.SVRSEK }
         val bezSvrsku = mojeRuka.filter { it.hodnota != HodnotaKarty.SVRSEK }
         val ostrovy = spoctiOstrovyVRuce(bezSvrsku)
@@ -395,7 +485,7 @@ internal object PrsiBotAi {
             PovahaBota.ROZVAZNY_TAKTIK -> 115
         }
 
-        var skore = (minSouperKaret - mojeRuka.size) * 145 - mojeRuka.size * 55 - mojeTrestne * 2
+        var skore = (minSouperKaret - efektivniMojeKarty) * 145 - efektivniMojeKarty * 55 - mojeTrestne * 2
         skore -= volneNepropojeneOstrovy * 72
         skore += svrsky * bonusDrzenehoSvrsku
 
@@ -580,6 +670,12 @@ internal object PrsiBotAi {
 
         val povolene = PrsiEngine.zjistiPovoleneKarty(stav, idx).toList()
         if (povolene.isEmpty()) {
+            return PrsiEngine.lizniNeboStuj(stav, idx)
+        }
+        val souperCekaNaPotvrzeniEsa = stav.variantaPravidel == VariantaPravidel.HOSPODSKA &&
+            stav.aktivniEsoStoji &&
+            (0 until stav.pocetHracu).any { it != idx && it !in stav.poradiDohrani && stav.ruceHracu[it].isEmpty() }
+        if (souperCekaNaPotvrzeniEsa) {
             return PrsiEngine.lizniNeboStuj(stav, idx)
         }
         if (mojeRuka.size == 1 && povolene.size == 1) {

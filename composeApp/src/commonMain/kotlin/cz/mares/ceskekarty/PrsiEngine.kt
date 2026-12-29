@@ -160,7 +160,7 @@ object PrsiEngine {
     ): Int {
         for (krok in 1..pocetHracu) {
             val idx = (odIndexu + krok) % pocetHracu
-            if (idx !in poradiDohrani && ruce.getOrNull(idx)?.isNotEmpty() == true) {
+            if (idx !in poradiDohrani) {
                 return idx
             }
         }
@@ -178,12 +178,25 @@ object PrsiEngine {
             return false
         }
         val zbyliHraci = (0 until pocetHracu).filter { idx ->
-            idx !in poradiDohrani && ruce.getOrNull(idx)?.isNotEmpty() == true
+            idx !in poradiDohrani
         }
         if (zbyliHraci.size < 2) {
             return false
         }
         return zbyliHraci.any { idx -> ziviHraci.getOrElse(idx) { false } }
+    }
+
+    internal fun jePosledniSanceNaVraceniCervenouSedmou(stav: StavPrsi): Boolean {
+        if (stav.variantaPravidel != VariantaPravidel.HOSPODSKA) return false
+        val vracenyIdx = stav.posledniPraveDohrany
+        if (vracenyIdx !in 0 until stav.pocetHracu || vracenyIdx !in stav.poradiDohrani) return false
+        return !maPokracovatDohravani(
+            variantaPravidel = stav.variantaPravidel,
+            pocetHracu = stav.pocetHracu,
+            ruce = stav.ruceHracu,
+            poradiDohrani = stav.poradiDohrani,
+            ziviHraci = stav.ziviHraci
+        )
     }
 
     internal fun muzePosledniHracReagovatNaDohraniHospoda(
@@ -192,16 +205,13 @@ object PrsiEngine {
         platnaBarvaPoTahu: BarvaKarty,
         rukaDalsihoHrace: List<Karta>
     ): Boolean {
-        if (variantaPravidel != VariantaPravidel.HOSPODSKA || rukaDalsihoHrace.isEmpty()) {
+        if (variantaPravidel != VariantaPravidel.HOSPODSKA || CERVENA_SEDMA !in rukaDalsihoHrace) {
             return false
         }
         if (odhozenaKarta.hodnota == HodnotaKarty.R7) {
             return true
         }
-        if (odhozenaKarta.hodnota != HodnotaKarty.ESO &&
-            platnaBarvaPoTahu == BarvaKarty.CERVENE &&
-            CERVENA_SEDMA in rukaDalsihoHrace
-        ) {
+        if (odhozenaKarta.hodnota != HodnotaKarty.ESO && platnaBarvaPoTahu == BarvaKarty.CERVENE) {
             return true
         }
         return false
@@ -295,6 +305,16 @@ object PrsiEngine {
         val ruka = stav.ruceHracu.getOrNull(indexHrace) ?: return emptySet()
         if (ruka.isEmpty()) return emptySet()
 
+        if (jePosledniSanceNaVraceniCervenouSedmou(stav)) {
+            if (CERVENA_SEDMA !in ruka) return emptySet()
+            val pasujeCervena7 = stav.aktivniSedmyPocet > 0 ||
+                (!stav.aktivniEsoStoji && (
+                    stav.aktualniPlatnaBarva == BarvaKarty.CERVENE ||
+                        stav.vrchniKarta.hodnota == HodnotaKarty.R7
+                    ))
+            return if (pasujeCervena7) setOf(CERVENA_SEDMA) else emptySet()
+        }
+
         if (stav.aktivniSedmyPocet > 0) {
             return ruka.filter { it.hodnota == HodnotaKarty.R7 }.toSet()
         }
@@ -338,21 +358,52 @@ object PrsiEngine {
             }
         }
 
+        // Pokud ve 2 zbývajících hráčích soupeř přebije nepotvrzené poslední Eso svým Esem,
+        // vynášející toho posledního Esa stojí bez karet a automaticky vyhrává!
+        if (stav.variantaPravidel == VariantaPravidel.HOSPODSKA &&
+            stav.aktivniEsoStoji &&
+            karta.hodnota == HodnotaKarty.ESO
+        ) {
+            val cekajiciVitezEsa = (0 until stav.pocetHracu).firstOrNull {
+                it != indexHrace &&
+                    it !in stav.poradiDohrani &&
+                    stav.ruceHracu.getOrNull(it)?.isEmpty() == true
+            }
+            if (cekajiciVitezEsa != null) {
+                val novePoradi = stav.poradiDohrani + cekajiciVitezEsa
+                val prvniVitez = novePoradi.first()
+                val umisteni = novePoradi.size
+                val jmenoCekajiciho = stav.jmenaHracu[cekajiciVitezEsa]
+                val hlaskaVyhry = if (umisteni == 1) {
+                    "$jmeno přebil eso esem — $jmenoCekajiciho stojí bez karet a vyhrává!"
+                } else {
+                    "$jmeno přebil eso esem — $jmenoCekajiciho stojí bez karet, bere $umisteni. místo a partie končí!"
+                }
+                return stav.copy(
+                    ruceHracu = noveRuce,
+                    odhazovaciBalicek = novyOdhazovaci,
+                    zvolenaBarvaSvrskem = null,
+                    aktivniSedmyPocet = 0,
+                    aktivniEsoStoji = false,
+                    cekaNaVolbuBarvy = false,
+                    posledniHlaska = hlaskaVyhry,
+                    jeKonec = true,
+                    indexViteze = prvniVitez,
+                    cisloTahu = stav.cisloTahu + 1,
+                    poradiDohrani = novePoradi,
+                    chybejiciBarvyMaska = upraveneMasky,
+                    posledniPraveDohrany = -1
+                )
+            }
+        }
+
         val vracenyIdx = stav.posledniPraveDohrany
         if (stav.variantaPravidel == VariantaPravidel.HOSPODSKA &&
             vracenyIdx in 0 until stav.pocetHracu &&
             vracenyIdx in stav.poradiDohrani
         ) {
-            val pocetZbylychPredTahem = (0 until stav.pocetHracu).count {
-                it !in stav.poradiDohrani && stav.ruceHracu.getOrNull(it)?.isNotEmpty() == true
-            }
-            val vraciCervenouSedmou = karta == CERVENA_SEDMA
-            val vraciPrebitimSedmyPoslednimu = pocetZbylychPredTahem <= 1 &&
-                stav.aktivniSedmyPocet > 0 &&
-                karta.hodnota == HodnotaKarty.R7
-
-            if (vraciCervenouSedmou || vraciPrebitimSedmyPoslednimu) {
-                val celkemSedem = if (karta.hodnota == HodnotaKarty.R7) stav.aktivniSedmyPocet + 1 else 1
+            if (karta == CERVENA_SEDMA) {
+                val celkemSedem = stav.aktivniSedmyPocet + 1
                 val kolikBereVraceny = (celkemSedem * 2).coerceAtLeast(4)
                 val (dobraneVracenemu, novyLizaci, upravenyOdhazovaci) = lizniKartyZBalicku(
                     kolik = kolikBereVraceny,
@@ -437,7 +488,14 @@ object PrsiEngine {
                 )
             }
 
-            if (pocetZbylychPredTahem <= 1) {
+            if (!maPokracovatDohravani(
+                    variantaPravidel = stav.variantaPravidel,
+                    pocetHracu = stav.pocetHracu,
+                    ruce = noveRuce,
+                    poradiDohrani = stav.poradiDohrani,
+                    ziviHraci = stav.ziviHraci
+                )
+            ) {
                 val zaverecnaBarva = if (karta.hodnota == HodnotaKarty.SVRSEK) zvolenaBarva ?: karta.barva else null
                 val prvniVitez = stav.poradiDohrani.first()
                 return stav.copy(
@@ -458,6 +516,29 @@ object PrsiEngine {
         }
 
         if (novaRuka.isEmpty()) {
+            val aktivniPredTahem = (0 until stav.pocetHracu).count { it !in stav.poradiDohrani }
+            if (stav.variantaPravidel == VariantaPravidel.HOSPODSKA &&
+                karta.hodnota == HodnotaKarty.ESO &&
+                aktivniPredTahem == 2
+            ) {
+                val souperIdx = najdiDalsihoAktivnihoHrace(indexHrace, stav.pocetHracu, noveRuce, stav.poradiDohrani)
+                val jmenoSoupere = stav.jmenaHracu[souperIdx]
+                return stav.copy(
+                    ruceHracu = noveRuce,
+                    odhazovaciBalicek = novyOdhazovaci,
+                    naTahu = souperIdx,
+                    zvolenaBarvaSvrskem = null,
+                    aktivniSedmyPocet = 0,
+                    aktivniEsoStoji = true,
+                    cekaNaVolbuBarvy = false,
+                    posledniHlaska = "$jmeno hraje poslední kartu (${karta.celyNazev()}) — $jmenoSoupere stojí (když stojí, $jmeno líže; když přebije esem, $jmeno vyhrává)!",
+                    jeKonec = false,
+                    cisloTahu = stav.cisloTahu + 1,
+                    chybejiciBarvyMaska = upraveneMasky,
+                    posledniPraveDohrany = -1
+                )
+            }
+
             val novePoradi = if (indexHrace in stav.poradiDohrani) {
                 stav.poradiDohrani
             } else {
@@ -507,7 +588,7 @@ object PrsiEngine {
                         val barvaSvrskemDohrani = if (karta.hodnota == HodnotaKarty.SVRSEK) zvolenaBarva else null
                         val jmenoDalsiho = stav.jmenaHracu[dalsiAktivni]
                         val hlaskaReakce = if (noveSedmyDohrani > 0) {
-                            "$jmeno zavírá sedmou (${karta.celyNazev()}) — $jmenoDalsiho může přebít sedmou, jinak ${sklonujBereSeKaret(noveSedmyDohrani * 2)}!"
+                            "$jmeno zavírá sedmou (${karta.celyNazev()}) — $jmenoDalsiho může vrátit hru pouze Červenou sedmou, jinak ${sklonujBereSeKaret(noveSedmyDohrani * 2)}!"
                         } else {
                             "$jmeno odhazuje poslední kartu (${karta.celyNazev()}) — $jmenoDalsiho může vrátit hru Červenou sedmou!"
                         }
@@ -712,16 +793,24 @@ object PrsiEngine {
             val maskyPoStani = stav.chybejiciBarvyMaska.mapIndexed { idx, m ->
                 if (idx == indexHrace) m or PRSI_BIT_BEZ_ESA else m
             }
+            val dalsiPotvrzujePosledniEso = dalsiHrac !in stav.poradiDohrani &&
+                stav.ruceHracu.getOrNull(dalsiHrac)?.isEmpty() == true
+            val hlaskaStani = if (dalsiPotvrzujePosledniEso) {
+                "$jmeno stojí jedno kolo — ${stav.jmenaHracu[dalsiHrac]} musí potvrdit poslední eso a líznout kartu!"
+            } else {
+                "$jmeno stojí jedno kolo."
+            }
             return stav.copy(
                 naTahu = dalsiHrac,
                 aktivniEsoStoji = false,
-                posledniHlaska = "$jmeno stojí jedno kolo.",
+                posledniHlaska = hlaskaStani,
                 cisloTahu = stav.cisloTahu + 1,
                 chybejiciBarvyMaska = maskyPoStani,
                 posledniPraveDohrany = -1
             )
         }
 
+        val potvrzovalPosledniEso = stav.ruceHracu.getOrNull(indexHrace)?.isEmpty() == true
         val platnaBarvaPredLiznutim = stav.aktualniPlatnaBarva
         val bylUtokSedmou = stav.aktivniSedmyPocet > 0
         val kolikLiznout = if (bylUtokSedmou) stav.aktivniSedmyPocet * 2 else 1
@@ -734,7 +823,7 @@ object PrsiEngine {
         val upraveneMasky = stav.chybejiciBarvyMaska.mapIndexed { idx, maska ->
             if (idx != indexHrace) {
                 maska
-            } else if (bylUtokSedmou && dobrane.size >= 2) {
+            } else if ((bylUtokSedmou && dobrane.size >= 2) || potvrzovalPosledniEso) {
                 0
             } else {
                 maska or (1 shl platnaBarvaPredLiznutim.ordinal) or PRSI_BIT_BEZ_SVRSKU
@@ -743,6 +832,25 @@ object PrsiEngine {
 
         val novaRuka = Karta.seradRuku(stav.ruceHracu[indexHrace] + dobrane)
         val noveRuce = stav.ruceHracu.mapIndexed { idx, r -> if (idx == indexHrace) novaRuka else r }
+
+        if (potvrzovalPosledniEso && novaRuka.isEmpty()) {
+            val novePoradi = stav.poradiDohrani + indexHrace
+            val prvniVitez = novePoradi.first()
+            return stav.copy(
+                ruceHracu = noveRuce,
+                lizaciBalicek = lizaci,
+                odhazovaciBalicek = odhazovaci,
+                aktivniSedmyPocet = 0,
+                aktivniEsoStoji = false,
+                posledniHlaska = "Balíček je prázdný — vítězí ${stav.jmenaHracu[prvniVitez]}!",
+                jeKonec = true,
+                indexViteze = prvniVitez,
+                cisloTahu = stav.cisloTahu + 1,
+                poradiDohrani = novePoradi,
+                chybejiciBarvyMaska = upraveneMasky,
+                posledniPraveDohrany = -1
+            )
+        }
 
         if (stav.poradiDohrani.isNotEmpty() &&
             !maPokracovatDohravani(
@@ -774,10 +882,10 @@ object PrsiEngine {
             )
         }
 
-        val hlaska = if (bylUtokSedmou) {
-            "$jmeno líže ${sklonujKartyAkuzativ(dobrane.size)} za sedmičku."
-        } else {
-            "$jmeno si lízl kartu z balíčku."
+        val hlaska = when {
+            bylUtokSedmou -> "$jmeno líže ${sklonujKartyAkuzativ(dobrane.size)} za sedmičku."
+            potvrzovalPosledniEso -> "$jmeno si lízl kartu na potvrzení posledního esa."
+            else -> "$jmeno si lízl kartu z balíčku."
         }
 
         return stav.copy(

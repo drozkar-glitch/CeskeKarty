@@ -1921,7 +1921,7 @@ private fun PravidlaObrazovka(
         )
         BlokPravidel(
             nadpis = "Prší — Hospodská vs. Svazová pravidla",
-            text = "Přikládá se stejná barva nebo hodnota. Sedmička nutí dalšího líznout 2 karty (lze přebíjet další sedmičkou na 4, 6 či 8 karet), aktivní stojící eso lze přebít pouze dalším esem a svršek mění barvu.\n• Svazová (klasická) pravidla: Partie končí okamžitě dohráním prvního hráče a první otočená karta při rozdání nemá trestný účinek.\n• Hospodská pravidla: Úvodní otočená sedmička či eso platí hned na prvního hráče, ve 3 a 4 hráčích se dohrává o pořadí a právě dohraného soupeře lze v následujícím tahu vrátit zpět do hry Červenou sedmou (nebo přebitím jeho zavírací sedmy)."
+            text = "Přikládá se stejná barva nebo hodnota. Sedmička nutí dalšího líznout 2 karty (lze přebíjet další sedmičkou na 4, 6 či 8 karet), aktivní stojící eso lze přebít pouze dalším esem a svršek mění barvu.\n• Svazová (klasická) pravidla: Partie končí okamžitě dohráním prvního hráče a první otočená karta při rozdání nemá trestný účinek.\n• Hospodská pravidla: Úvodní otočená sedmička či eso platí hned na prvního hráče, ve 3 a 4 hráčích se dohrává o pořadí a právě dohraného soupeře lze v bezprostředně následujícím tahu vrátit zpět do hry výhradně Červenou sedmou. Ve dvou zbývajících hráčích navíc nelze skončit samotným posledním esem — pokud soupeř stojí, vynášející musí eso potvrdit líznutím karty (na odstáté červené eso pak soupeř může hrát i Červenou sedmu); pokud by však soupeř poslední eso přebil svým esem, vynášející stojí bez karet a vyhrává."
         )
         BlokPravidel(
             nadpis = "Měna tereziány a obnova účtu přes PIN",

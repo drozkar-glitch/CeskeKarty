@@ -826,6 +826,7 @@ internal fun SpodniRukaHrace(
             aktivniVyberKarty = hrajeTah
             svitiRamecekRuky = hrajeTah || vybiraBarvu
             val pocetAktivnichSedem = s?.aktivniSedmyPocet ?: 0
+            val posledniSanceCervena7 = s != null && PrsiEngine.jePosledniSanceNaVraceniCervenouSedmou(s)
             val muzeVratitCervenou7 = s != null &&
                 s.variantaPravidel == VariantaPravidel.HOSPODSKA &&
                 s.posledniPraveDohrany in s.poradiDohrani &&
@@ -833,6 +834,10 @@ internal fun SpodniRukaHrace(
             stavovaNapoveda = when {
                 vybiraBarvu -> "Vynesl jsi svrška — zvol novou barvu!"
                 !hrajeTah -> "Čekání na tah soupeře…"
+                kartyVRuce.isEmpty() ->
+                    "Soupeř stál — potvrď své poslední eso klepnutím na balíček (líznutí)"
+                posledniSanceCervena7 && muzeVratitCervenou7 ->
+                    "Poslední šance: vrať soupeře do hry pouze Červenou sedmou (nebo klepni na balíček)!"
                 muzeVratitCervenou7 ->
                     "Můžeš vrátit soupeře zpět do hry Červenou sedmou!"
                 pocetAktivnichSedem > 0 ->
